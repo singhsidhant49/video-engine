@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { config } from '../config/index.js';
 import { normalizeLanguageCode } from '../config/videoBrief.js';
+import { normalizeTextForTts } from '../audio/ttsTextNormalizer.js';
 
 export const HOOK_FORMULAS = Object.freeze([
   { id: 'present_moment_invitation', mechanism: 'relief', template: (x) => `Let your shoulders soften. For the next few moments, I will guide you through ${x}.` },
@@ -279,18 +280,35 @@ function buildTitleCandidates(item, selectedTitle, fallbackAngle) {
     .slice(0, 4).map((candidate, index) => ({ ...candidate, score: scoreTitle(candidate.text), selected: index === 0 }));
 }
 
-function buildThumbnailCandidates(item, selectedConcept, fallbackVariant) {
+function buildThumbnailCandidates(item, selectedConcept, fallbackVariant, { isHindi = false } = {}) {
   const supplied = Array.isArray(item.thumbnailCandidates) ? item.thumbnailCandidates : [];
   const selectedSupplied = supplied.find((candidate) => typeof candidate === 'object' && candidate?.concept === selectedConcept);
   const selectedOverlayText = String(selectedSupplied?.overlayText
     ?? supplied.find((candidate) => typeof candidate === 'object' && candidate?.overlayText)?.overlayText
     ?? '').trim();
+  const hindi = isHindi || /[\u0900-\u097F]/.test(`${item.title || ''} ${item.spokenHook || ''} ${selectedOverlayText}`);
   const tailoredFallbacks = item.meditationChannel ? [
-    { concept: `One calm subject in a natural breathing posture, relaxed expression, soft light, uncluttered negative space`, variant: 'calm_portrait', overlayText: 'BREATHE' },
-    { concept: `A peaceful environment that represents ${item.contentPillar || 'rest'}, one focal light source, no people required`, variant: 'calm_environment', overlayText: '' },
+    {
+      concept: `One calm subject in a natural breathing posture, soft warm rim light, relaxed eyes, deep uncluttered negative space`,
+      variant: 'calm_portrait',
+      overlayText: hindi ? 'मन शांत करें' : 'QUIET YOUR MIND',
+    },
+    {
+      concept: `A peaceful twilight landscape that represents ${item.contentPillar || 'rest'}, single warm focal light source, no clutter`,
+      variant: 'calm_environment',
+      overlayText: hindi ? 'गहरी नींद पाएं' : 'LET IT GO',
+    },
   ] : [
-    { concept: `A single expressive subject confronting ${item.contentPillar || item.primaryKeyword || 'the central problem'}, strong emotional contrast, uncluttered background`, variant: 'expressive_subject', overlayText: 'WHY?' },
-    { concept: `Before-and-after visual contrast for ${item.contentPillar || item.primaryKeyword || 'the outcome'}, one clear transformation, mobile-readable composition`, variant: 'before_after', overlayText: 'BEFORE / AFTER' },
+    {
+      concept: `Expressive close-up reaction confronting ${item.contentPillar || item.primaryKeyword || 'the central tension'}, strong rim lighting and clean dark bokeh separation`,
+      variant: 'expressive_subject',
+      overlayText: hindi ? 'असली सच जानिए' : 'STOP MISSING THIS',
+    },
+    {
+      concept: `Dramatic stark contrast around ${item.contentPillar || item.primaryKeyword || 'the outcome'}, crisp focal object in spotlight, dark negative space`,
+      variant: 'object_closeup',
+      overlayText: hindi ? 'यह गलती न करें' : 'THE HIDDEN COST',
+    },
   ];
   const candidates = [
     { concept: selectedConcept, variant: item.packagingExperiment?.thumbnailVariant || fallbackVariant, overlayText: selectedOverlayText },
@@ -434,15 +452,18 @@ function titleCase(value) {
 }
 
 function meditationHeuristicIdeas(channel, count, history, performance) {
+  const isHindi = normalizeLanguageCode(channel.language) === 'hi';
   const used = new Set(history.map((idea) => String(idea.title || '').toLowerCase()));
   const formats = channel.productionDefaults?.formats?.length
     ? channel.productionDefaults.formats
     : [channel.productionDefaults?.aspectRatio === '9:16' ? 'shorts' : 'landscape'];
   const ranges = channel.productionDefaults?.durationRanges || { shorts: { min: 20, max: 60 }, landscape: { min: 300, max: 1_800 } };
-  const pillars = channel.contentPillars?.length ? channel.contentPillars : ['guided meditation', 'mindful breathing', 'body scan'];
-  const needs = channel.audiencePainPoints?.length ? channel.audiencePainPoints : [
-    'a busy mind', 'bedtime tension', 'calm focus', 'emotional overwhelm', 'gentle morning energy',
-  ];
+  const pillars = channel.contentPillars?.length
+    ? channel.contentPillars
+    : (isHindi ? ['गाइडेड मेडिटेशन', 'सुकून भरी सांसें', 'शरीर को आराम'] : ['guided meditation', 'mindful breathing', 'body scan']);
+  const needs = channel.audiencePainPoints?.length
+    ? channel.audiencePainPoints
+    : (isHindi ? ['भागता हुआ मन', 'सोने से पहले तनाव', 'मन की शांति', 'दिन भर की थकान', 'सुबह की शांत ऊर्जा'] : ['a busy mind', 'bedtime tension', 'calm focus', 'emotional overwhelm', 'gentle morning energy']);
   const formulas = ['present_moment_invitation', 'felt_need_validation', 'guided_outcome'];
   const results = [];
   for (let index = 0; results.length < count && index < count * 10; index++) {
@@ -451,10 +472,24 @@ function meditationHeuristicIdeas(channel, count, history, performance) {
     const durationSeconds = channel.productionDefaults?.durationMode === 'fixed'
       ? Math.max(range.min, Math.min(range.max, Number(channel.productionDefaults.durationSeconds || range.min)))
       : Math.round(range.min + ((range.max - range.min) * (format === 'shorts' ? 0.45 : 0.38)));
-    const pillar = cleanMeditationPhrase(pillars[index % pillars.length], 'guided meditation');
-    const need = cleanMeditationPhrase(needs[index % needs.length], 'a calmer mind');
+    const rawPillar = cleanMeditationPhrase(pillars[index % pillars.length], isHindi ? 'गाइडेड ध्यान' : 'guided meditation');
+    const rawNeed = cleanMeditationPhrase(needs[index % needs.length], isHindi ? 'मन की शांति' : 'a calmer mind');
+    const pillar = isHindi ? normalizeTextForTts(rawPillar, { language: 'hi' }) : rawPillar;
+    const need = isHindi ? normalizeTextForTts(rawNeed, { language: 'hi' }) : rawNeed;
     const durationText = durationLabel(durationSeconds);
-    const patterns = format === 'shorts' ? [
+    const hindiMinutes = durationSeconds >= 60 ? `${Math.round(durationSeconds / 60)} मिनट` : `${durationSeconds} सेकंड`;
+    const patterns = isHindi ? (format === 'shorts' ? [
+      `${hindiMinutes} में शांत करें अपना भागता मन`,
+      `${need} के लिए गहरी सांसों का सुकून`,
+      `आसान ध्यान: मन की शांति के ${hindiMinutes}`,
+      `मेरे साथ गहरी सांस लें और शांत हो जाएं`,
+    ] : [
+      `${need} के लिए शांत ध्यान (${hindiMinutes})`,
+      `सोने से पहले मन को शांत करने का आसान अभ्यास`,
+      `तनाव छोड़ें: सुकून भरा गाइडेड मेडिटेशन`,
+      `दिन की शांत शुरुआत के लिए गहरी सांसों का अभ्यास`,
+      `पूरे शरीर को आराम देने वाला सुकून भरा ध्यान`,
+    ]) : (format === 'shorts' ? [
       `${durationText} to Settle a Busy Mind`,
       `A Gentle Breathing Reset for ${titleCase(need)}`,
       `${titleCase(pillar)} for Calm Focus`,
@@ -465,20 +500,26 @@ function meditationHeuristicIdeas(channel, count, history, performance) {
       `Release Tension With This Guided ${titleCase(pillar)}`,
       `Morning ${titleCase(pillar)} for Calm, Clear Focus`,
       `Guided Body Scan to Unwind and Rest`,
-    ];
+    ]);
     const title = patterns[index % patterns.length].slice(0, 100);
     if (used.has(title.toLowerCase()) || history.some((idea) => titleSimilarity(idea.title, title) >= 0.6)
       || results.some((idea) => titleSimilarity(idea.title, title) >= 0.8)) continue;
     const hookFormula = formulas[index % formulas.length];
     const formula = HOOK_FORMULAS.find((entry) => entry.id === hookFormula);
-    const titleScore = Math.min(100, scoreTitle(title) + (/(?:minute|second|sleep|calm|breathe|guided)/i.test(title) ? 10 : 0));
-    const overlayText = /sleep|bedtime/i.test(title) ? 'SLEEP GENTLY' : /breath/i.test(title) ? 'BREATHE WITH ME' : 'FIND YOUR CALM';
+    const titleScore = Math.min(100, scoreTitle(title) + (/(?:minute|second|sleep|calm|breathe|guided|मिनट|सेकंड|नींद|शांति|सांस|ध्यान)/i.test(title) ? 10 : 0));
+    const overlayText = isHindi
+      ? (/sleep|bedtime|नींद|सोने/i.test(title) ? 'गहरी नींद' : /breath|सांस/i.test(title) ? 'गहरी सांस लें' : 'मन की शांति')
+      : (/sleep|bedtime/i.test(title) ? 'SLEEP GENTLY' : /breath/i.test(title) ? 'BREATHE WITH ME' : 'FIND YOUR CALM');
     results.push({
       title,
       hookFormula,
-      spokenHook: formula.template(pillar),
-      narrativeArc: `Begin with immediate physical settling and permission to arrive as the viewer is. Guide one coherent ${pillar} practice with clear sensory cues, comfortable silence, and no abrupt topic changes. Close gently with an optional return to the room; do not use a loud CTA or make a medical promise.`,
-      contentPillar: pillar,
+      spokenHook: isHindi
+        ? 'अपने कंधों को ढीला छोड़ दें। अगले कुछ पलों के लिए बस अपनी धीमी सांस पर ध्यान दें।'
+        : formula.template(pillar),
+      narrativeArc: isHindi
+        ? 'आराम से बैठने और शरीर को ढीला छोड़ने से शुरुआत करें। एक साफ, धीमी सांस और शांत अभ्यास कराएं जिसमें बीच-बीच में सुकून भरा मौन रहे। अंत में बिना किसी शोर या विज्ञापन के धीरे से वापस लौटें।'
+        : `Begin with immediate physical settling and permission to arrive as the viewer is. Guide one coherent ${pillar} practice with clear sensory cues, comfortable silence, and no abrupt topic changes. Close gently with an optional return to the room; do not use a loud CTA or make a medical promise.`,
+      contentPillar: rawPillar,
       titleScore,
       retentionScore: Math.min(94, titleScore + 5),
       format,
@@ -514,7 +555,8 @@ function heuristicIdeas(channel, count, history, performance) {
   const seed = crypto.createHash('sha256').update(`${channel.id}:${new Date().toISOString().slice(0, 10)}:${history.length}`).digest();
   const results = [];
   for (let index = 0; results.length < count && index < count * 8; index++) {
-    const pillar = channel.contentPillars[(seed[index % seed.length] + index) % channel.contentPillars.length];
+    const rawPillar = channel.contentPillars[(seed[index % seed.length] + index) % channel.contentPillars.length];
+    const pillar = isHindi ? normalizeTextForTts(rawPillar, { language: 'hi' }) : rawPillar;
     const formula = GENERAL_HOOK_FORMULAS[(seed[(index + 7) % seed.length] + index) % GENERAL_HOOK_FORMULAS.length];
     const patterns = isHindi ? [
       `${pillar} का वह सच जो कोई नहीं बताता`,
@@ -573,9 +615,9 @@ function heuristicIdeas(channel, count, history, performance) {
       hookFormula: formula.id,
       spokenHook: isHindi ? `${pillar} के बारे में एक जरूरी बात जो ज्यादातर लोग नजरअंदाज कर देते हैं।` : formula.template(pillar),
       narrativeArc: isHindi
-        ? `${pillar} से जुड़े एक अनदेखे पहलू से शुरुआत करें; असली कारण और उदाहरण दिखाएं; और ${channel.targetAudience} के लिए साफ निष्कर्ष पर समाप्त करें।`
+        ? `${pillar} से जुड़ी एक अनदेखी बात से शुरुआत करें; आसान उदाहरण से असली वजह समझाएं; और साफ, काम की बात पर खत्म करें।`
         : `Open with a concrete contradiction about ${pillar}; reveal the overlooked mechanism with a specific example; resolve the opening promise with an actionable conclusion for ${channel.targetAudience}.`,
-      contentPillar: pillar,
+      contentPillar: rawPillar,
       titleScore,
       retentionScore: Math.min(96, Math.max(55, titleScore + 7)),
       format,
@@ -625,16 +667,20 @@ function scorePackagingThumbnailCandidate(candidate, { performanceSummary, recen
   const variant = String(candidate?.variant || '').trim();
   const overlay = String(candidate?.overlayText || '').trim();
   const words = overlay ? overlay.split(/\s+/).filter(Boolean).length : 0;
+  const genericStub = /^(?:why\??|would|before\s*\/?\s*after|watch this|every night|look closer)$/i.test(overlay);
   let score = 50;
   if (isMeditation) {
     if (/calm|guided|sleep|gentle/i.test(variant)) score += 14;
     if (words === 0) score += 8;
-    else if (words <= 3 && !/WHY\?|BEFORE \/ AFTER/i.test(overlay)) score += 6;
-    else score -= 18;
+    else if (words >= 2 && words <= 4 && !genericStub) score += 10;
+    else if (genericStub) score -= 18;
+    else score -= 16;
   } else {
-    if (words >= 1 && words <= 3) score += 10;
+    if (words >= 2 && words <= 4 && !genericStub) score += 16;
+    else if (words >= 2 && words <= 5 && overlay.length <= 34 && !genericStub) score += 12;
+    else if (genericStub) score -= 12;
     else if (words === 0) score += 2;
-    else score -= 10;
+    else score -= 18;
     if (/expressive|before_after|object_closeup|scale_contrast/i.test(variant)) score += 6;
   }
   const winner = performanceSummary?.guidance?.reliableComparisons?.thumbnailVariants;
@@ -700,6 +746,7 @@ export function selectOptimalPackaging(idea = {}, { performanceSummary = null, r
 export async function brainstormGrowthIdeas(channel, { count = 5, history = [], performance = [], useAi = true } = {}) {
   const bounded = Math.max(1, Math.min(20, Number(count) || 5));
   const meditationChannel = isMeditationChannel(channel);
+  const isHindiChannel = normalizeLanguageCode(channel.language) === 'hi';
   const performanceSummary = summarizeChannelPerformance(performance, history);
   const marketResearch = useAi ? await researchCurrentYouTubeMarket(channel) : [];
   let raw = null;
@@ -717,10 +764,10 @@ MEDITATION CHANNEL RULES:
 - Build the narrativeArc as a safe guided progression: arrival, settling, coherent practice, intentional silence, and gentle close. Account for silence in the chosen duration.
 - Thumbnail concepts must feel calm and trustworthy: one focal subject or environment, natural relaxed posture, negative space, and at most three simple overlay words. Never use shock faces or danger styling.
 ` : '';
-    const isHindiChannel = normalizeLanguageCode(channel.language) === 'hi';
     const hindiRules = isHindiChannel ? `
 HINDI CHANNEL LANGUAGE RULES:
-- Write title, titleCandidates[].text, spokenHook, narrativeArc, primaryKeyword, whyThisIdea, and thumbnailCandidates[].overlayText (1-3 punchy Hindi words) in natural everyday Hindi (Devanagari script).
+- Write title, titleCandidates[].text, spokenHook, narrativeArc, primaryKeyword, whyThisIdea, and thumbnailCandidates[].overlayText (1-3 punchy Hindi words) in simple everyday conversational Hindi (आम बोलचाल की आसान हिंदी, Devanagari script only).
+- NEVER use heavy Sanskritized bookish words or leave English A-Z letters inside Hindi title or spokenHook; write common loanwords phonetically in Devanagari (e.g. मोटिवेशन, इमोशनल इंटेलिजेंस, फोकस, हैबिट्स).
 - Keep thumbnailConcept and thumbnailCandidates[].concept in concise ENGLISH visual scene descriptions (subjects, objects, facial emotion, lighting) so image generation models render accurate scenes.
 ` : '';
     const prompt = `Create ${bounded} distinct YouTube video ideas as a JSON array using the Claude-YouTube ideation framework.
@@ -752,7 +799,7 @@ IDEATION RULES:
 - Treat competitor names only as research targets and differentiation context; never copy titles, scripts, branding, or unverified claims.
 - Rank each idea across audience demand, click potential, production feasibility, and niche fit. compositeScore is their integer total from 4-40.
 - Choose format and exact duration independently for each topic. Use the shortest duration that completely delivers the promise; never pad.
-- Title and thumbnail must split information instead of repeating one another. Keep the title's main promise within the first 45 characters.
+- Title and thumbnail must split information instead of repeating one another. Thumbnail overlayText MUST be 2–5 punchy curiosity words (e.g. "YOUR BRAIN WON'T STOP", "THEY'RE LOSING INTEREST"), NEVER generic slogans like "WHY?", "BEFORE AFTER", "WATCH THIS", or "EVERY NIGHT", paired with one expressive visual subject and strong dark/subject contrast readable on a phone screen. Keep the title's main promise within the first 45 characters.
 - A Short needs a 1-3 second scroll stop and frequent resets; landscape needs Grab 0-5s, Promise 5-15s, Stakes 15-30s, meaningful developments, and a final payoff.
 - Do not fabricate search volume, trends, competitor findings, RPM, facts, or sources. When live research is unavailable, use tier estimates and set evidenceSource to the channel inputs used.
 - Use first-party performance only at its stated confidence level. Prefer repeatable viewer needs and packaging patterns, not copies of past titles. Never treat insufficient or directional evidence as a proven causal winner.
@@ -819,10 +866,10 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
     const performanceEvidence = calculatePerformanceEvidence({ format: requestedFormat, contentPillar, hookFormula }, performanceSummary);
     let spokenHook = String(item.spokenHook || formula.template(channel.niche)).trim().slice(0, 300);
     let narrativeArc = String(item.narrativeArc || base.narrativeArc).trim().slice(0, 2_000);
-    if (meditationChannel && (MEDITATION_CLICKBAIT_RE.test(spokenHook) || !/\b(?:breathe|breath|settle|soften|notice|allow|comfortable|gently|mind|body)\b/i.test(spokenHook))) {
+    if (meditationChannel && (MEDITATION_CLICKBAIT_RE.test(spokenHook) || !/(?:\b(?:breathe|breath|settle|soften|notice|allow|comfortable|gently|mind|body)\b|सांस|ध्यान|शांत|आराम|शरीर|मन|नींद|महसूस|धीम|ढीला)/i.test(spokenHook))) {
       spokenHook = base.spokenHook;
     }
-    if (meditationChannel && !/\b(?:guide|practice|breath|settle|silence|pause|body|close|return|rest)\b/i.test(narrativeArc)) {
+    if (meditationChannel && !/(?:\b(?:guide|practice|breath|settle|silence|pause|body|close|return|rest)\b|सांस|ध्यान|शांत|शरीर|मौन|आराम|नींद|अभ्यास|शुरुआत|लौट)/i.test(narrativeArc)) {
       narrativeArc = base.narrativeArc;
     }
     const baseIdea = {
@@ -848,7 +895,7 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
       performanceEvidenceReason: performanceEvidence.reason,
       thumbnailConcept,
       titleCandidates: buildTitleCandidates({ ...item, contentPillar, primaryKeyword, meditationChannel }, title, item.packagingExperiment?.titleAngle || base.packagingExperiment.titleAngle),
-      thumbnailCandidates: buildThumbnailCandidates({ ...item, contentPillar, primaryKeyword, meditationChannel }, thumbnailConcept, item.packagingExperiment?.thumbnailVariant || base.packagingExperiment.thumbnailVariant),
+      thumbnailCandidates: buildThumbnailCandidates({ ...item, contentPillar, primaryKeyword, meditationChannel }, thumbnailConcept, item.packagingExperiment?.thumbnailVariant || base.packagingExperiment.thumbnailVariant, { isHindi: isHindiChannel }),
       packagingExperiment: {
         titleAngle,
         hookVariant,
@@ -878,7 +925,7 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
       ...idea, compositeScore: scoreBreakdown.total, scoreBreakdown,
       performanceEvidenceScore: performanceEvidence.score, performanceEvidenceReason: performanceEvidence.reason,
       titleCandidates: buildTitleCandidates(idea, idea.title, idea.packagingExperiment.titleAngle),
-      thumbnailCandidates: buildThumbnailCandidates(idea, idea.thumbnailConcept, idea.packagingExperiment.thumbnailVariant),
+      thumbnailCandidates: buildThumbnailCandidates(idea, idea.thumbnailConcept, idea.packagingExperiment.thumbnailVariant, { isHindi: normalizeLanguageCode(channel.language) === 'hi' }),
       marketEvidence: marketSignalsForIdea(idea, marketResearch),
     }, { performanceSummary, recentIdeas: history, isMeditation: meditationChannel, excludedTitles: fallbackTitles });
     fallbackTitles.push(selected.title);

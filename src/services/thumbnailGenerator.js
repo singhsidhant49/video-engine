@@ -1,5 +1,6 @@
 import { scoreTitle } from './youtubeGrowthService.js';
 import { conciseThumbnailText } from './creativeQuality.js';
+import { planThumbnailConcepts, sanitizeCuratedThumbnailText, validateThumbnailConcept } from './thumbnailPlanner.js';
 
 /**
  * Thumbnail and Video Packaging Generator
@@ -58,6 +59,8 @@ export function generateVideoPackage(plan, timeline, options = {}) {
   const hook = plan.scenes?.[0] || {};
   const payoff = [...(plan.scenes || [])].reverse().find((scene) => ['payoff', 'reveal', 'conclusion'].includes(scene.purpose)) || plan.scenes?.at(-1) || {};
   const statistic = plan.scenes?.find((scene) => scene.kind === 'statistic' && scene.data?.value);
+  const isHindi = String(plan.language || metadata.language || 'en').toLowerCase().startsWith('hi')
+    || /[\u0900-\u097F]/.test(`${title} ${hook.narration || ''}`);
   const heroSubject = hook.entity?.name || hook.focus || hook.visual || metadata.thumbnailConcept || topic;
   const selectedThumbnailHasNoText = metadata.thumbnailTextMode === 'none';
   const suppliedOverlayCopy = [metadata.thumbnailOverlayText, ...(metadata.thumbnailCandidates || plan.thumbnailCandidates || [])]
@@ -65,46 +68,59 @@ export function generateVideoPackage(plan, timeline, options = {}) {
     .filter(Boolean);
   const hookText = suppliedOverlayCopy[0]
     || conciseThumbnailText(hook.text?.headline || hook.emphasis || title)
-    || conciseThumbnailText(topic) || 'WATCH THIS';
+    || conciseThumbnailText(topic)
+    || (isHindi ? 'असली सच जानिए' : 'STOP MISSING THIS');
   const tensionCandidate = suppliedOverlayCopy.find((copy) => copy !== hookText)
     || conciseThumbnailText(hook.narration || title)
     || conciseThumbnailText(topic);
   const tensionText = tensionCandidate && tensionCandidate !== hookText
     ? tensionCandidate
-    : conciseThumbnailText(topic, { maxWords: 3 }) || 'LOOK CLOSER';
+    : conciseThumbnailText(topic, { maxWords: 4 }) || (isHindi ? 'यह गलती न करें' : 'THE HIDDEN COST');
   const payoffText = statistic
-    ? conciseThumbnailText(`${statistic.data.value}${statistic.data.suffix || ''} ${statistic.data.label || ''}`, { maxWords: 3 })
-    : conciseThumbnailText(payoff.text?.headline || payoff.emphasis || payoff.narration || title, { maxWords: 3 });
-  const resolvedPayoffText = payoffText || conciseThumbnailText(topic, { maxWords: 3 }) || 'WHY IT MATTERS';
+    ? conciseThumbnailText(`${statistic.data.value}${statistic.data.suffix || ''} ${statistic.data.label || ''}`, { maxWords: 4 })
+    : conciseThumbnailText(payoff.text?.headline || payoff.emphasis || payoff.narration || title, { maxWords: 4 });
+  const resolvedPayoffText = payoffText || conciseThumbnailText(topic, { maxWords: 4 }) || (isHindi ? 'असली वजह जानिए' : 'NOBODY SEES THIS');
 
-  // 1. Generate 3 High-CTR Thumbnail Concepts
-  const thumbnailConcepts = [
+  // 1. Generate 3 High-CTR Thumbnail Concepts with structured fields + validation
+  const baseHook = hook.narration || metadata.spokenHook || title;
+  const rawConcepts = [
     {
       conceptId: 'A_high_contrast_statement',
       style: 'bold_editorial',
-      overlayText: hookText,
+      hook: baseHook,
+      thumbnailText: selectedThumbnailHasNoText ? '' : hookText,
+      overlayText: selectedThumbnailHasNoText ? '' : hookText,
       textMode: selectedThumbnailHasNoText ? 'none' : 'overlay',
+      visualConcept: metadata.thumbnailConcept || hook.visual || `Dramatic close-up reaction showing the real stakes of ${heroSubject}, clean negative space`,
+      primarySubject: heroSubject,
       mainSubject: heroSubject,
-      emotion: 'curiosity',
+      emotion: hook.tone || 'curiosity',
+      composition: '16:9 rule-of-thirds subject right, bold mobile-readable text in dark negative space left',
       layout: 'text_left_subject_right',
       palette: {
-        background: '#0B1020',
+        background: '#080C16',
         text: '#FFFFFF',
-        accent: '#F5C542',
+        accent: '#FFD43B',
       },
-      compositionTip: 'Use the strongest real frame full bleed. Keep the focal subject on the right and 2-4 high-contrast words on the left.',
+      compositionTip: 'Use one dramatic focal subject on the right with crisp rim lighting and 2-5 punchy words on clean dark left space.',
       strategicBrief: metadata.thumbnailConcept || null,
     },
     {
       conceptId: 'B_tension_closeup',
       style: 'tension_closeup',
+      hook: payoff.narration || baseHook,
+      thumbnailText: tensionText,
       overlayText: tensionText,
+      textMode: 'overlay',
+      visualConcept: `High-contrast spotlight detail of ${heroSubject} revealing sudden tension and emotional urgency`,
+      primarySubject: heroSubject,
       mainSubject: heroSubject,
-      emotion: 'surprise',
+      emotion: 'tension',
+      composition: '16:9 intense focal subject left, dark uncluttered contrast negative space right',
       layout: 'text_right_subject_left',
       palette: {
-        background: '#05070E',
-        text: '#F7F8FA',
+        background: '#080912',
+        text: '#FFFFFF',
         accent: '#FF4D4D',
       },
       compositionTip: 'Crop tightly around the most expressive subject or story-critical object; place concise text in clean negative space.',
@@ -112,18 +128,34 @@ export function generateVideoPackage(plan, timeline, options = {}) {
     {
       conceptId: 'C_payoff_proof',
       style: 'payoff_proof',
+      hook: payoff.narration || topic,
+      thumbnailText: resolvedPayoffText,
       overlayText: resolvedPayoffText,
+      textMode: 'overlay',
+      visualConcept: `Clear single physical proof or turning-point moment around ${payoff.entity?.name || payoff.visual || heroSubject}`,
+      primarySubject: payoff.entity?.name || payoff.focus || payoff.visual || heroSubject,
       mainSubject: payoff.entity?.name || payoff.focus || payoff.visual || heroSubject,
-      emotion: 'urgency',
+      emotion: 'intrigue',
+      composition: '16:9 dominant focal object right, clean dark high-contrast text column left',
       layout: 'text_left_subject_right',
       palette: {
-        background: '#0F172A',
-        text: '#38BDF8',
-        accent: '#FACC15',
+        background: '#08111F',
+        text: '#FFFFFF',
+        accent: '#38BDF8',
       },
       compositionTip: 'Use the clearest evidence or payoff frame with one visual focal point; never add fake charts, interface mockups, or decorative clutter.',
     },
   ];
+  const thumbnailConcepts = rawConcepts.map((item, idx) => ({
+    ...item,
+    validation: validateThumbnailConcept(item, {
+      title,
+      topic,
+      hook: baseHook,
+      language: isHindi ? 'hi' : 'en',
+      existingConcepts: rawConcepts.slice(0, idx),
+    }),
+  }));
 
   // 2. Generate Chapters from Timeline Scenes
   const fps = timeline.fps || 30;
@@ -203,6 +235,97 @@ export function generateVideoPackage(plan, timeline, options = {}) {
       primaryKeyword: metadata.primaryKeyword || null,
       thumbnailConcept: metadata.thumbnailConcept || null,
       hashtags,
+    },
+  };
+}
+
+/**
+ * Upgrades videoPackage thumbnails right before rendering using the AI
+ * Thumbnail Concept Planner & validator so text is 2–5 curiosity words,
+ * visuals have one strong focal subject, and generic boilerplate is rejected.
+ */
+export async function enhanceVideoPackageWithThumbnails({
+  videoPackage,
+  plan = {},
+  metadata = {},
+  channelProfile = {},
+  llm,
+  call,
+} = {}) {
+  if (!videoPackage) return videoPackage;
+  const title = videoPackage.title || plan.title || plan.topic || '';
+  const topic = plan.topic || videoPackage.topic || title;
+  const hook = plan.scenes?.[0]?.narration || metadata.spokenHook || '';
+  const language = plan.language || channelProfile?.language || 'en';
+  const meditation = Boolean(
+    channelProfile?.productionDefaults?.contentType === 'meditation'
+    || channelProfile?.contentType === 'meditation'
+    || plan.style === 'meditation'
+    || /meditat|breath|sleep|ध्यान|नींद/i.test(`${plan.niche || ''} ${topic}`),
+  );
+  const audiencePainDesire = (Array.isArray(channelProfile?.audiencePainPoints) ? channelProfile.audiencePainPoints.join('; ') : '')
+    || channelProfile?.targetAudience
+    || '';
+  const emotionalAngle = meditation
+    ? 'deep calm relief and safety'
+    : (plan.scenes?.[0]?.tone || metadata.titleAngle || 'curiosity and immediate stakes');
+
+  const planned = await planThumbnailConcepts({
+    title,
+    topic,
+    hook,
+    audiencePainDesire,
+    emotionalAngle,
+    niche: plan.niche || channelProfile?.niche || '',
+    language,
+    meditation,
+    metadata,
+    existing: videoPackage.thumbnails || [],
+    ...(llm !== undefined ? { llm } : {}),
+    ...(call !== undefined ? { call } : {}),
+  });
+
+  // Preserve explicit manual/user-edited custom overlayText ONLY if valid (>= 2 meaningful non-generic words)
+  const manualOverride = metadata.thumbnailOverlayText
+    ? sanitizeCuratedThumbnailText(metadata.thumbnailOverlayText, { maxWords: 5, language })
+    : '';
+  const manualOverrideCheck = manualOverride
+    ? validateThumbnailConcept({ ...planned[0], thumbnailText: manualOverride, overlayText: manualOverride }, { title, topic, hook, language })
+    : null;
+
+  const merged = planned.map((concept, index) => {
+    const existing = videoPackage.thumbnails?.[index] || {};
+    const useManual = index === 0 && manualOverrideCheck?.valid;
+    const text = concept.textMode === 'none'
+      ? ''
+      : (useManual ? manualOverride : concept.thumbnailText);
+    return {
+      ...existing,
+      conceptId: existing.conceptId || ['A_high_contrast_statement', 'B_tension_closeup', 'C_payoff_proof'][index],
+      style: existing.style || ['bold_editorial', 'tension_closeup', 'payoff_proof'][index],
+      hook: concept.hook,
+      thumbnailText: text,
+      overlayText: text,
+      textMode: concept.textMode,
+      visualConcept: concept.visualConcept,
+      strategicBrief: concept.visualConcept,
+      primarySubject: concept.primarySubject,
+      mainSubject: concept.primarySubject,
+      emotion: concept.emotion,
+      composition: concept.composition,
+      layout: concept.layout,
+      palette: concept.palette || existing.palette,
+      compositionTip: concept.composition,
+      validation: concept.validation,
+    };
+  });
+
+  return {
+    ...videoPackage,
+    thumbnails: merged,
+    strategy: {
+      ...(videoPackage.strategy || {}),
+      thumbnailConcept: merged[0]?.visualConcept || videoPackage.strategy?.thumbnailConcept || null,
     },
   };
 }

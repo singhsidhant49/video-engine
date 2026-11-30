@@ -117,9 +117,9 @@ function MultiShotClip({ clip, timeline }) {
           <Sequence key={shot.id || idx} from={sequenceFrom} durationInFrames={sequenceDuration} name={shot.id}>
             <ShotTransitionFrame enter={internalEnter} exit={internalExit} durationInFrames={sequenceDuration}>
               {solvedScene && motionPlan
-                ? <MediaSceneRenderer solvedScene={solvedScene} motionPlan={motionPlan} frameOffset={frameOffset} />
+                ? <MediaSceneRenderer solvedScene={solvedScene} motionPlan={motionPlan} frameOffset={frameOffset} totalDurationInFrames={sequenceDuration} />
                 : shot.asset
-                  ? <PhotoShot clip={{ ...clip, ...shot, family: 'image', texture: null, bed: [{ ...shot.asset, from: 0, durationInFrames: shot.durationInFrames, move: shot.move }] }} />
+                  ? <PhotoShot clip={{ ...clip, ...shot, family: 'image', texture: null, bed: [{ ...shot.asset, from: 0, durationInFrames: sequenceDuration, move: shot.move }] }} />
                   : <AbsoluteFill style={{ background: '#000' }} />}
             </ShotTransitionFrame>
           </Sequence>

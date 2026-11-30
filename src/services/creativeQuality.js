@@ -1,9 +1,9 @@
-const GENERIC_HOOK = /\b(?:have you ever wondered|in this video|today we(?:'ll| will)|welcome back|did you know(?: that)?|let(?:'s| us) (?:dive in|explore)|you won(?:'t| not) believe)\b/i;
-const EMPTY_HYPE = /\b(?:mind[- ]blowing|insane|crazy|shocking truth|game[- ]changer|revolutionary)\b/i;
-const TENSION = /\b(?:but|yet|except|instead|despite|although|until|however|paradox|contradiction|hidden|missing|wrong|fails?|cost|risk|problem|changes?|because)\b/i;
-const STAKES = /\b(?:you|your|money|time|health|memory|career|life|future|risk|cost|lose|gain|protect|avoid|why it matters)\b/i;
-const OPEN_LOOP = /\?|\b(?:why|how|what if|the reason|one detail|what happened|until)\b/i;
-const CONCRETE = /\b(?:\d+(?:\.\d+)?%?|seconds?|minutes?|days?|years?|brain|phone|bank|market|sleep|memory|company|city|machine|system|people|person|scientist|worker|child|house|car|computer|screen|camera)\b/i;
+const GENERIC_HOOK = /\b(?:have you ever wondered|in this video|today we(?:'ll| will)|welcome back|did you know(?: that)?|let(?:'s| us) (?:dive in|explore)|you won(?:'t| not) believe)\b|(?:इस वीडियो में|आज के इस वीडियो में|नमस्कार दोस्तों|क्या आपने कभी सोचा है)/i;
+const EMPTY_HYPE = /\b(?:mind[- ]blowing|insane|crazy|shocking truth|game[- ]changer|revolutionary)\b|(?:दिमाग हिला दे|होश उड़ा दे|जादुई राज)/i;
+const TENSION = /\b(?:but|yet|except|instead|despite|although|until|however|paradox|contradiction|hidden|missing|wrong|fails?|cost|risk|problem|changes?|because)\b|(?:लेकिन|मगर|पर|असली|गलती|छिपा|कमी|नुकसान|खतरा|सच्चाई|सच|उल्टा|बदल|बल्कि|क्योंकि)/i;
+const STAKES = /\b(?:you|your|money|time|health|memory|career|life|future|risk|cost|lose|gain|protect|avoid|why it matters)\b|(?:आप|आपका|आपकी|आपके|लोग|पैसा|समय|दिमाग|नींद|जिंदगी|ज़िंदगी|सेहत|रिश्ते|नुकसान|फायदा|काम|असर)/i;
+const OPEN_LOOP = /\?|\b(?:why|how|what if|the reason|one detail|what happened|until)\b|(?:क्यों|कैसे|क्या|कौन|कब|वजह|राज|तरीका|पहलू|नियम)/i;
+const CONCRETE = /\b(?:\d+(?:\.\d+)?%?|seconds?|minutes?|days?|years?|brain|phone|bank|market|sleep|memory|company|city|machine|system|people|person|scientist|worker|child|house|car|computer|screen|camera)\b|(?:सेकंड|मिनट|दिन|साल|दिमाग|फोन|नींद|आदत|पैसे|लोग|घर|दफ्तर|काम)/i;
 
 const words = (value) => String(value || '').trim().split(/\s+/).filter(Boolean);
 const tokens = (value) => new Set(String(value || '').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu)?.filter((token) => token.length > 2) || []);
@@ -71,8 +71,8 @@ export function conciseThumbnailText(value, { maxWords = 4, maxCharacters = 28 }
 }
 
 /** Deterministically balances thumbnail copy into mobile-readable lines. */
-export function splitThumbnailTextLines(value, { maxLines = 3 } = {}) {
-  const items = words(value).slice(0, 4);
+export function splitThumbnailTextLines(value, { maxLines = 3, maxWords = 5 } = {}) {
+  const items = words(value).slice(0, Math.max(1, maxWords));
   if (items.length <= 1) return items;
   const lineCount = Math.min(maxLines, items.length >= 4 ? 3 : 2);
   const totalCharacters = items.reduce((sum, item) => sum + item.length, 0);

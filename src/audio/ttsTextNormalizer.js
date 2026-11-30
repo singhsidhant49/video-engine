@@ -47,6 +47,75 @@ const CURRENCY_SCALES = {
   thousand: 'thousand',
 };
 
+const HINDI_ABBREVIATIONS = [
+  [/\bU\.S\.A\.(?!\w)/gi, 'यू एस ए'],
+  [/\bU\.S\.(?!\w)/gi, 'यू एस'],
+  [/\bU\.K\.(?!\w)/gi, 'यू के'],
+  [/\bDr\.(?!\w)\s*/gi, 'डॉक्टर '],
+  [/\bMr\.(?!\w)\s*/gi, 'मिस्टर '],
+  [/\bMrs\.(?!\w)\s*/gi, 'मिसेज़ '],
+  [/\bProf\.(?!\w)\s*/gi, 'प्रोफेसर '],
+  [/\bvs\.(?!\w)\s*/gi, ' बनाम '],
+  [/\bvs\b/gi, 'बनाम'],
+  [/\be\.g\.,?(?!\w)\s*/gi, 'उदाहरण के लिए, '],
+  [/\bi\.e\.,?(?!\w)\s*/gi, 'यानी '],
+  [/\betc\.(?!\w)/gi, 'वगैरह'],
+];
+
+const HINDI_LOANWORD_PHONETICS = [
+  [/\bemotional intelligence\b/gi, 'इमोशनल इंटेलिजेंस'],
+  [/\bself[- ]awareness\b/gi, 'सेल्फ अवेयरनेस'],
+  [/\bmental health\b/gi, 'मेंटल हेल्थ'],
+  [/\bpersonality\b/gi, 'पर्सनैलिटी'],
+  [/\bidentity\b/gi, 'आइडेंटिटी'],
+  [/\bmotivation\b/gi, 'मोटिवेशन'],
+  [/\bdiscipline\b/gi, 'डिसिप्लिन'],
+  [/\bpsychology\b/gi, 'साइकोलॉजी'],
+  [/\bneuroscience\b/gi, 'न्यूरोसाइंस'],
+  [/\bproductivity\b/gi, 'प्रोडक्टिविटी'],
+  [/\bmeditation\b/gi, 'मेडिटेशन'],
+  [/\bbreathwork\b/gi, 'ब्रेथवर्क'],
+  [/\bmindset\b/gi, 'माइंडसेट'],
+  [/\bdopamine\b/gi, 'डोपामीन'],
+  [/\banxiety\b/gi, 'एंग्ज़ायटी'],
+  [/\bhabits\b/gi, 'हैबिट्स'],
+  [/\bhabit\b/gi, 'हैबिट'],
+  [/\broutine\b/gi, 'रूटीन'],
+  [/\breward\b/gi, 'रिवॉर्ड'],
+  [/\bfocus\b/gi, 'फोकस'],
+  [/\bstress\b/gi, 'स्ट्रेस'],
+  [/\bsleep\b/gi, 'स्लीप'],
+  [/\bbrain\b/gi, 'ब्रेन'],
+  [/\bfollow\b/gi, 'फॉलो'],
+  [/\bsystem\b/gi, 'सिस्टम'],
+  [/\bscience\b/gi, 'साइंस'],
+  [/\bresearch\b/gi, 'रिसर्च'],
+  [/\bclarity\b/gi, 'क्लैरिटी'],
+  [/\bcue\b/gi, 'क्यू'],
+];
+
+function normalizeHindiTextForTts(input) {
+  let s = input;
+  for (const [regex, replacement] of HINDI_ABBREVIATIONS) {
+    s = s.replace(regex, replacement);
+  }
+  s = s.replace(/(?<=\b\d+),(?=\d+\b)/g, '');
+  s = s.replace(/₹(\d+(?:\.\d+)?)\b/g, '$1 रुपये');
+  s = s.replace(/\$(\d+(?:\.\d+)?)\b/g, '$1 डॉलर');
+  s = s.replace(/£(\d+(?:\.\d+)?)\b/g, '$1 पाउंड');
+  s = s.replace(/€(\d+(?:\.\d+)?)\b/g, '$1 यूरो');
+  s = s.replace(/(?<!\d\.)\b(\d+)\.(\d+)(?!\.\d)/g, '$1 दशमलव $2');
+  s = s.replace(/(\b\d+(?:\s*दशमलव\s*\d+)?)\s*%/g, '$1 प्रतिशत');
+  s = s.replace(/(\b\d+(?:\s*दशमलव\s*\d+)?)\s*[xX]\b/g, '$1 गुना');
+  s = s.replace(/(\b\d+(?:\s*दशमलव\s*\d+)?)\s*[-–—]\s*(\d+(?:\s*दशमलव\s*\d+)?)\b/g, '$1 से $2');
+  s = s.replace(/\s*[—–]+\s*/g, ', ');
+  s = s.replace(/(?<=[\u0900-\u097F])-(?=[\u0900-\u097F])/g, ' ');
+  for (const [regex, replacement] of HINDI_LOANWORD_PHONETICS) {
+    s = s.replace(regex, replacement);
+  }
+  return s.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /**
  * Normalizes script text into a pronunciation-friendly string for TTS synthesis.
  * 
@@ -59,14 +128,7 @@ export function normalizeTextForTts(text, { language = 'en' } = {}) {
 
   const lang = String(language || 'en').trim().toLowerCase();
   if (lang === 'hi' || lang === 'hindi' || lang.startsWith('hi-')) {
-    s = s.replace(/(?<=\b\d+),(?=\d+\b)/g, '');
-    s = s.replace(/₹(\d+(?:\.\d+)?)\b/g, '$1 रुपये');
-    s = s.replace(/\$(\d+(?:\.\d+)?)\b/g, '$1 डॉलर');
-    s = s.replace(/£(\d+(?:\.\d+)?)\b/g, '$1 पाउंड');
-    s = s.replace(/€(\d+(?:\.\d+)?)\b/g, '$1 यूरो');
-    s = s.replace(/(\d+(?:\.\d+)?)\s*%/g, '$1 प्रतिशत');
-    s = s.replace(/\s+/g, ' ').trim();
-    return s;
+    return normalizeHindiTextForTts(s);
   }
 
   // 1. Expand common period-bearing abbreviations first so subsequent logic doesn't mistake them for sentences

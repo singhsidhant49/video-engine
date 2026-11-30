@@ -263,11 +263,11 @@ export async function strengthenPlanHook(plan, { topic = '', language = 'en', ll
     const response = await call(llm, [
       {
         role: 'system',
-        content: `You are a senior YouTube opening editor. Rewrite weak openings into specific, honest spoken hooks. Preserve known facts and never invent a number, quotation, danger, promise, or certainty.${isHindi ? ' Write all spoken hooks in natural Hindi (Devanagari script).' : ''} Reply with JSON only.`,
+        content: `You are a senior YouTube opening editor. Rewrite weak openings into specific, honest spoken hooks. Preserve known facts and never invent a number, quotation, danger, promise, or certainty.${isHindi ? ' Write all spoken hooks in simple everyday spoken Hindi (Devanagari only — NEVER leave English A-Z letters or heavy Sanskritized words; write any English loanwords phonetically in Devanagari).' : ''} Reply with JSON only.`,
       },
       {
         role: 'user',
-        content: `Topic: ${topic}\nCurrent opening: ${scene.narration}\nCreate exactly three distinct opening narrations: (1) contradiction, (2) consequence/stakes, (3) unresolved specific question. Each must be 8-28 spoken words, name the concrete subject, create one honest information gap, and avoid generic phrases or empty hype.${isHindi ? ' Output spoken narration in natural Hindi (Devanagari script, ending with । or ?).' : ''} Preserve the current meaning and use no facts absent from the current opening. Return {"candidates":[{"narration":string}]}.`,
+        content: `Topic: ${topic}\nCurrent opening: ${scene.narration}\nCreate exactly three distinct opening narrations: (1) contradiction, (2) consequence/stakes, (3) unresolved specific question. Each must be 8-28 spoken words, name the concrete subject, create one honest information gap, and avoid generic phrases or empty hype.${isHindi ? ' Output complete grammatical sentences in simple everyday spoken Hindi (Devanagari only, no English A-Z letters, ending cleanly with । or ?).' : ''} Preserve the current meaning and use no facts absent from the current opening. Return {"candidates":[{"narration":string}]}.`,
       },
     ], { temperature: 0.75, retries: 1 });
     const strongest = selectStrongestHook(response?.candidates || [], { topic });
@@ -347,15 +347,21 @@ export async function selectTargetDuration({ topic = '', niche = '', format = 'l
 /** Deterministic, extractive compression fallback. */
 function finishTruncatedSentence(words) {
   const kept = [...words];
+  const joinedPreview = kept.join(' ');
+  const hasIndic = /[\u0900-\u097F]/.test(joinedPreview);
   // Prefer punctuation that already completed a sentence in the source.
   // Appending a period to an arbitrary word prefix can manufacture fragments
   // such as "This." or "Without logical.".
   for (let index = kept.length - 1; index >= 0; index--) {
-    if (/[.!?]["')\]]*$/.test(kept[index])) {
+    if (/[.!?।]["')\]]*$/.test(kept[index])) {
       const text = kept.slice(0, index + 1).join(' ').trim();
-      if (text.split(/\s+/).length >= 4 && !DANGLING_END_RE.test(text)) return text;
+      if (text.split(/\s+/).length >= 4 && !DANGLING_END_RE.test(text) && !HINDI_DANGLING_END_RE.test(text)) return text;
     }
   }
+
+  // In Hindi/Indic SOV grammar the main finite verb is at the very end of the
+  // sentence; slicing at an internal comma leaves verbless broken fragments.
+  if (hasIndic) return '';
 
   // A comma or semicolon can delimit a complete leading clause. Only use it
   // when the result is substantive, does not start with an incomplete subordinate clause,
@@ -364,7 +370,7 @@ function finishTruncatedSentence(words) {
     if (/[,;:]["')\]]*$/.test(kept[index])) {
       const text = kept.slice(0, index + 1).join(' ').replace(/[,;:]+["')\]]*$/, '').trim();
       const firstWord = text.split(/\s+/)[0]?.toLowerCase() || '';
-      const isSubordinate = /^(?:when|while|if|because|although|since|until|where|after|before|as|though|unless|whereas)\b/i.test(firstWord);
+      const isSubordinate = /^(?:when|while|if|because|although|since|until|while|where|after|before|as|though|unless|whereas)\b/i.test(firstWord);
       if (text && !isSubordinate && !DANGLING_END_RE.test(`${text}.`)) return `${text}.`;
     }
   }
@@ -430,9 +436,12 @@ export function validateCompressionCandidate(plan, compressed, targetWords, maxW
   return { compressedById, narrations, wordCount, minWords, maxWords };
 }
 
-export async function compressPlanScript(plan, targetWords, maxWords = Math.round(targetWords * 1.05), llm = llmConfig()) {
+export async function compressPlanScript(plan, targetWords, maxWords = Math.round(targetWords * 1.05), llm = llmConfig(), { language } = {}) {
   const currentWords = (plan.scenes || []).map((s) => s.narration).join(' ').split(/\s+/).filter(Boolean).length;
   if (currentWords <= maxWords) return plan;
+
+  const isHindi = String(language || plan?.language || '').toLowerCase().startsWith('hi')
+    || (plan.scenes || []).some((s) => /[\u0900-\u097F]/.test(String(s?.narration || '')));
 
   console.log(`   ✂️ Compressing script from ${currentWords} words to ~${targetWords} words (max ${maxWords})...`);
   if (!llm) {
@@ -447,10 +456,14 @@ export async function compressPlanScript(plan, targetWords, maxWords = Math.roun
       narration: s.narration,
     }));
 
+    const hindiRules = isHindi
+      ? `\n5. HINDI RULES: Write ONLY in simple everyday conversational Hindi (Devanagari script — never heavy Sanskritized words and never English Latin letters A-Z; write loanwords in Devanagari like मोटिवेशन or सिस्टम). Every scene MUST be a 100% complete grammatical sentence with its closing verb ending cleanly in । or ? — NEVER chop a sentence mid-clause or leave fragments like "कीमत." or "से नहीं.".`
+      : '';
+
     const compressed = await callJson(llm, [
       {
         role: 'system',
-        content: 'You are an elite YouTube documentary script editor. Your job is to compress an overlong video script to meet a strict word budget without losing the hook tension, core mechanism, or conclusion payoff. Reply with JSON only.',
+        content: `You are an elite YouTube documentary script editor. Your job is to compress an overlong video script to meet a strict word budget without losing the hook tension, core mechanism, or conclusion payoff.${isHindi ? ' Preserve simple everyday conversational Hindi in Devanagari script with complete grammatical sentences.' : ''} Reply with JSON only.`,
       },
       {
         role: 'user',
@@ -459,7 +472,7 @@ export async function compressPlanScript(plan, targetWords, maxWords = Math.roun
           `1. Shorten each scene's narration so the SUM of all scene narrations is EXACTLY between ${Math.round(targetWords * 0.93)} and ${maxWords} words.\n` +
           `2. Keep the exact same number of scenes and the exact same scene IDs.\n` +
           `3. Keep the hook punchy and retain the payoff resolution.\n` +
-          `4. Cut filler words ("In fact", "Interestingly", "As we know", repeated adverbs), tighten context, and trim secondary examples.\n` +
+          `4. Cut filler words ("In fact", "Interestingly", "As we know", repeated adverbs), tighten context, and trim secondary examples.${hindiRules}\n` +
           `Return {"scenes": [{"id": string, "narration": string, "emphasis": string}]}.`,
       },
     ]);
@@ -500,13 +513,13 @@ export async function compressPlanScript(plan, targetWords, maxWords = Math.roun
  * A sentence-safe deterministic pass may intentionally leave prose above the
  * ceiling; in that case we give the editor another constrained attempt and
  * then fail early instead of synthesizing audio that cannot meet duration. */
-export async function enforceMaximumNarrationWords(plan, budget, llm = llmConfig(), maxPasses = 2) {
+export async function enforceMaximumNarrationWords(plan, budget, llm = llmConfig(), maxPasses = 2, { language } = {}) {
   const countWords = () => (plan.scenes || []).map((scene) => scene.narration).join(' ').split(/\s+/).filter(Boolean).length;
   let words = countWords();
   let passes = 0;
   while (words > budget.maxWords && passes < maxPasses) {
-    plan = await compressPlanScript(plan, budget.targetWords, budget.maxWords, llm);
-    plan = await repairIncompleteNarration(plan, llm);
+    plan = await compressPlanScript(plan, budget.targetWords, budget.maxWords, llm, { language });
+    plan = await repairIncompleteNarration(plan, llm, { language });
     words = countWords();
     passes++;
   }
@@ -568,9 +581,12 @@ export function validateExpansionCandidate(plan, expanded, minWords, maxWords) {
   return { replacements, wordCount };
 }
 
-export async function expandPlanScript(plan, targetWords, minWords = Math.round(targetWords * 0.93), llm = llmConfig(), correctionAttempt = 0) {
+export async function expandPlanScript(plan, targetWords, minWords = Math.round(targetWords * 0.93), llm = llmConfig(), correctionAttempt = 0, { language } = {}) {
   const currentWords = (plan.scenes || []).map((s) => s.narration).join(' ').split(/\s+/).filter(Boolean).length;
   if (currentWords >= minWords || !llm) return plan;
+
+  const isHindi = String(language || plan?.language || '').toLowerCase().startsWith('hi')
+    || (plan.scenes || []).some((s) => /[\u0900-\u097F]/.test(String(s?.narration || '')));
 
   console.log(`   ↗️ Expanding script from ${currentWords} words to ~${targetWords} words (minimum ${minWords})...`);
   const sceneTargets = expansionSceneBudgets(plan.scenes || [], targetWords);
@@ -586,18 +602,18 @@ export async function expandPlanScript(plan, targetWords, minWords = Math.round(
     const expanded = await callJson(llm, [
       {
         role: 'system',
-        content: `${genreRole} Expand an undersized script with useful narrative depth, sensory detail, and clear explanations matching the tone of this genre, not filler. Preserve all scene IDs and factual meaning. Meet every supplied scene word target so the complete narration meets its required speaking duration. Do not introduce new exact numbers, quotations, dates, people, organizations, accusations, or medical/financial claims. Reply with JSON only.`,
+        content: `${genreRole} Expand an undersized script with useful narrative depth, sensory detail, and clear explanations matching the tone of this genre, not filler. Preserve all scene IDs and factual meaning. Meet every supplied scene word target so the complete narration meets its required speaking duration. Do not introduce new exact numbers, quotations, dates, people, organizations, accusations, or medical/financial claims.${isHindi ? ' Write ONLY in simple everyday conversational Hindi (Devanagari script, ending every complete sentence with । or ?; never heavy Sanskritized words and never English Latin letters A-Z).' : ''} Reply with JSON only.`,
       },
       {
         role: 'user',
-        content: `Expand this ${currentWords}-word script to between ${minWords} and ${maxWords} words. Keep exactly ${sceneList.length} scenes and the same IDs. Each input scene includes its required targetWords; keep each rewritten scene within 10% of that target. Add definitions, causal explanation, concrete but non-numeric context, examples grounded in the existing meaning, and natural transitions. Do not repeat sentences, pad with generic motivation, or summarize material that the script already stated. This is corrective attempt ${correctionAttempt + 1}; a response below ${minWords} total words is invalid. Return {"scenes":[{"id":string,"narration":string,"emphasis":string|null}]} only.\n${JSON.stringify(sceneList)}`,
+        content: `Expand this ${currentWords}-word script to between ${minWords} and ${maxWords} words. Keep exactly ${sceneList.length} scenes and the same IDs. Each input scene includes its required targetWords; keep each rewritten scene within 10% of that target. Add definitions, causal explanation, concrete but non-numeric context, examples grounded in the existing meaning, and natural transitions. Do not repeat sentences, pad with generic motivation, or summarize material that the script already stated.${isHindi ? ' Keep all Hindi simple, natural, and grammatically complete in Devanagari script.' : ''} This is corrective attempt ${correctionAttempt + 1}; a response below ${minWords} total words is invalid. Return {"scenes":[{"id":string,"narration":string,"emphasis":string|null}]} only.\n${JSON.stringify(sceneList)}`,
       },
     ], { temperature: 0.35, retries: 2, timeoutMs: 60000 });
     const { replacements } = validateExpansionCandidate(plan, expanded, minWords, maxWords);
     if (!Array.isArray(expanded?.scenes) || expanded.scenes.length !== plan.scenes.length) {
       if (correctionAttempt < 1) {
         console.warn('   Expansion response changed the scene count; requesting one corrective expansion pass.');
-        return expandPlanScript(plan, targetWords, minWords, llm, correctionAttempt + 1);
+        return expandPlanScript(plan, targetWords, minWords, llm, correctionAttempt + 1, { language });
       }
       console.warn('   ⚠️ Expansion response remained structurally invalid; measured-audio repair will enforce duration.');
       return plan;
@@ -609,7 +625,7 @@ export async function expandPlanScript(plan, targetWords, minWords = Math.round(
       if (!replacement?.narration) {
         if (correctionAttempt < 1) {
           console.warn(`   Expansion response omitted ${stableId}; requesting one corrective expansion pass.`);
-          return expandPlanScript(plan, targetWords, minWords, llm, correctionAttempt + 1);
+          return expandPlanScript(plan, targetWords, minWords, llm, correctionAttempt + 1, { language });
         }
         console.warn(`   ⚠️ Expansion response still omitted ${stableId}; measured-audio repair will enforce duration.`);
         return plan;
@@ -618,17 +634,17 @@ export async function expandPlanScript(plan, targetWords, minWords = Math.round(
       if (replacement.emphasis && scene.narration.includes(replacement.emphasis)) scene.emphasis = replacement.emphasis;
     }
     plan.script = plan.scenes.map((scene) => scene.narration).join(' ');
-    plan = await repairIncompleteNarration(plan, llm);
+    plan = await repairIncompleteNarration(plan, llm, { language });
     const expandedWords = plan.script.split(/\s+/).filter(Boolean).length;
     if (expandedWords > maxWords) {
       console.warn(`   Expansion returned ${expandedWords} words (maximum ${maxWords}); applying sentence-safe compression.`);
-      plan = await compressPlanScript(plan, targetWords, maxWords, llm);
-      plan = await repairIncompleteNarration(plan, llm);
+      plan = await compressPlanScript(plan, targetWords, maxWords, llm, { language });
+      plan = await repairIncompleteNarration(plan, llm, { language });
     }
     const finalWords = plan.scenes.map((scene) => scene.narration).join(' ').split(/\s+/).filter(Boolean).length;
     if (finalWords < minWords && correctionAttempt < 2) {
       console.warn(`   Expansion returned only ${finalWords} words (minimum ${minWords}); requesting one corrective expansion pass.`);
-      return expandPlanScript(plan, targetWords, minWords, llm, correctionAttempt + 1);
+      return expandPlanScript(plan, targetWords, minWords, llm, correctionAttempt + 1, { language });
     }
     if (finalWords < minWords) {
       console.warn(`   ⚠️ Expansion remained below budget at ${finalWords} words (minimum ${minWords}); measured-audio repair will enforce duration.`);
@@ -637,7 +653,7 @@ export async function expandPlanScript(plan, targetWords, minWords = Math.round(
   } catch (error) {
     if (correctionAttempt < 2) {
       console.warn(`   Expansion candidate rejected (${error.message}); requesting corrective pass ${correctionAttempt + 2} of 3.`);
-      return expandPlanScript(plan, targetWords, minWords, llm, correctionAttempt + 1);
+      return expandPlanScript(plan, targetWords, minWords, llm, correctionAttempt + 1, { language });
     }
     console.warn(`   ⚠️ LLM expansion failed (${error.message}). Duration QC will enforce the undersized result.`);
     return plan;
@@ -843,9 +859,10 @@ export async function generateDirectorPlan({
     : '';
   const isHindi = String(productionProfile?.language || 'en').toLowerCase().startsWith('hi');
   const languageDirective = isHindi
-    ? `\n\nLANGUAGE CONTRACT (HINDI - DEVANAGARI):\n` +
-      `- Write "title", "titleOptions", "hookCandidates", every scene's "narration", "emphasis", "text.kicker", "text.headline", and user-facing data labels in natural spoken Hindi (Devanagari script, ending sentences cleanly with । or ?).\n` +
-      `- Keep spoken Hindi natural and clear for voiceover (standard everyday Hindi; avoid awkward word-for-word translationese).\n` +
+    ? `\n\nLANGUAGE CONTRACT (SIMPLE SPOKEN HINDI — DEVANAGARI ONLY):\n` +
+      `- Write "title", "titleOptions", "hookCandidates", every scene's "narration", "emphasis", "text.kicker", "text.headline", and user-facing data labels in simple everyday conversational Hindi (आम बोलचाल की आसान हिंदी, Devanagari script).\n` +
+      `- SIMPLICITY RULE: Avoid heavy Sanskritized/bookish jargon (NEVER use complex textbook words like "स्वचालित प्रतिक्रिया", "सहानुभूति", "संवेदनशीलता", "व्यक्तित्व", "निष्कर्ष", "अभिविन्यास"). Choose simple everyday words anyone understands immediately ("अपने आप होना", "समझ", "आदत", "असर", "नतीजा", "आसान तरीका").\n` +
+      `- PRONUNCIATION SAFETY: Write EVERY spoken word in Devanagari script — even common English loanwords (e.g., लिखें "मोटिवेशन", "रूटीन", "फोकस", "सिस्टम", "इमोशनल इंटेलिजेंस", "स्ट्रेस", "ब्रेन"). NEVER leave English Latin letters (A-Z) inside spoken "narration", avoid hyphens or em-dashes inside Hindi words, use natural commas (,), and complete every sentence cleanly with a finite verb ending in । or ?.\n` +
       `- Keep "visual", "imageQueries", "focus", "imagePrompt", and "entity.wikipedia" strictly in clear ENGLISH so stock media search and AI image generation match accurately.`
     : '';
   const channelContext = productionProfile
@@ -917,25 +934,28 @@ export async function generateDirectorPlan({
     plan.customStylePrompt = customStylePrompt;
   }
 
+  const directorLanguage = productionProfile?.language || 'en';
+  plan.language = directorLanguage;
+
   // Pre-TTS Duration & Word Budget Validation
   let currentWords = (plan.scenes || []).map((s) => s.narration).join(' ').split(/\s+/).filter(Boolean).length;
   if (currentWords > budget.maxWords) {
     console.log(`   ⚠️ Generated plan exceeds word budget (${currentWords} words vs max ${budget.maxWords}). Running compression pass...`);
-    plan = await compressPlanScript(plan, budget.targetWords, budget.maxWords, llm);
+    plan = await compressPlanScript(plan, budget.targetWords, budget.maxWords, llm, { language: directorLanguage });
     compressionPasses++;
   }
   currentWords = (plan.scenes || []).map((s) => s.narration).join(' ').split(/\s+/).filter(Boolean).length;
   let expansionPasses = 0;
   if (currentWords < budget.minWords) {
-    plan = await expandPlanScript(plan, budget.targetWords, budget.minWords, llm);
+    plan = await expandPlanScript(plan, budget.targetWords, budget.minWords, llm, 0, { language: directorLanguage });
     expansionPasses++;
   }
 
-  plan = await repairIncompleteNarration(plan, llm);
-  const enforced = await enforceMaximumNarrationWords(plan, budget, llm);
+  plan = await repairIncompleteNarration(plan, llm, { language: directorLanguage });
+  const enforced = await enforceMaximumNarrationWords(plan, budget, llm, 2, { language: directorLanguage });
   plan = enforced.plan;
   compressionPasses += enforced.passes;
-  const normalized = normalizePlan(plan, { topic, niche, format, style });
+  const normalized = normalizePlan(plan, { topic, niche, format, style, language: directorLanguage });
   normalized.durationBudget = budget;
   normalized.compressionPasses = compressionPasses;
   normalized.expansionPasses = expansionPasses;
@@ -1022,7 +1042,8 @@ const SPOKEN_CHAPTER_RE = new RegExp(`^\\s*chapter\\s+(?:\\d+|${NUMBER_WORD})\\s
 // Legitimate terminal particles, phrasal verbs, and stranded prepositions in questions or relative clauses
 // (e.g. "where does it come from?", "what is this for?", "he had nothing to work with.", "what it is made of.")
 // are completely valid English and must NOT be flagged as incomplete.
-const DANGLING_END_RE = /(?:\b(?:and|or|but|the|a|an|than|into|onto|upon|toward|towards|during|because|although|since|until|while|unless|whereas|whether|which|whose)\s*[.!?]?|[,;:]\s*[.!?]?)$/i;
+const DANGLING_END_RE = /(?:\b(?:and|or|but|the|a|an|than|into|onto|upon|toward|towards|during|because|although|since|until|while|unless|whereas|whether|which|whose)\s*[.!?]?|[,;:\u2013\u2014]\s*[.!?।]?)$/i;
+const HINDI_DANGLING_END_RE = /(?:^|\s)(?:और|या|लेकिन|मगर|परंतु|किंतु|क्योंकि|चूंकि|बल्कि|ताकि|कि|अगर|यदि|जब|का|की|के|में|से|को|तक|लिए|द्वारा|(?:से|में|पर|को)\s+नहीं)\s*[.!?।]?$/u;
 
 export const META_NARRATION_RE = /(?:^|\b)(?:(?:the\s+)?narration\s+(?:for\s+this\s+segment\s+)?(?:is|in|was|remains)?\s*incomplete|(?:the\s+)?narration\s+for\s+this\s+(?:segment|scene|part|section)\s+(?:is|in|was|remains)?\s*incomplete|this\s+(?:segment|scene|part|section)\s+(?:is|in|was)?\s*incomplete|incomplete\s+narration|incomplete\s+segment|incomplete\s+sentence|narration\s+(?:is\s+)?missing|placeholder\s+narration|to\s+be\s+completed|tbd\b|\[incomplete\]|\[to\s+be\s+completed\]|as\s+an\s+ai\b|i\s+cannot\s+(?:complete|generate|fulfill)|narration\s+truncated|segment\s+truncated)(?:$|\b)/i;
 
@@ -1059,7 +1080,7 @@ export function narrationCompletenessIssues(scenes = []) {
     const lastSentence = sentences.at(-1) || narration;
     const lastWords = lastSentence.replace(/[.!?।]+$/, '').trim().split(/\s+/).filter(Boolean);
     const malformed = /[,;:]\s*[.!?।]$/.test(narration);
-    const dangling = DANGLING_END_RE.test(narration);
+    const dangling = DANGLING_END_RE.test(narration) || HINDI_DANGLING_END_RE.test(narration);
     const tinyFragment = (lastWords.length === 1 && /^(?:this|that|these|those|it)[.!?]?$/i.test(lastSentence.trim()))
       || (lastWords.length === 2 && /^(?:their|our|his|her)\b/i.test(lastSentence));
     if (isMeta || !/[.!?।]$/.test(narration) || malformed || dangling || tinyFragment) {
@@ -1087,7 +1108,9 @@ function removeTrailingFragment(text) {
   return complete && complete.split(/\s+/).length >= 4 && !isMetaNarration(complete) ? complete : stripped;
 }
 
-export async function repairIncompleteNarration(plan, llm) {
+export async function repairIncompleteNarration(plan, llm, { language } = {}) {
+  const isHindi = String(language || plan?.language || '').toLowerCase().startsWith('hi')
+    || (plan?.scenes || []).some((s) => /[\u0900-\u097F]/.test(String(s?.narration || '')));
   // Pre-pass: sanitize any meta-commentary sentences embedded in the script
   for (const scene of plan?.scenes || []) {
     if (scene?.narration && META_NARRATION_RE.test(scene.narration)) {
@@ -1095,17 +1118,26 @@ export async function repairIncompleteNarration(plan, llm) {
     }
   }
   let issues = narrationCompletenessIssues(plan?.scenes || []);
-  if (!issues.length) return plan;
-  for (let pass = 0; llm && pass < 2 && issues.length; pass++) {
-    const targets = issues.map((issue) => {
-      const scene = plan.scenes[issue.sceneIndex];
-      return { index: issue.sceneIndex, narration: scene?.narration || '', purpose: scene?.purpose || 'explain' };
+  const latinLeakScenes = isHindi
+    ? (plan?.scenes || []).map((scene, index) => (/[A-Za-z]{2,}/.test(String(scene?.narration || '')) && /[\u0900-\u097F]/.test(String(scene?.narration || '')) ? { sceneIndex: index } : null)).filter(Boolean)
+    : [];
+  const combinedIndices = [...new Set([...issues.map((i) => i.sceneIndex), ...latinLeakScenes.map((i) => i.sceneIndex)])];
+  if (!combinedIndices.length) return plan;
+  for (let pass = 0; llm && pass < 2 && combinedIndices.length; pass++) {
+    const activeIndices = [...new Set([
+      ...narrationCompletenessIssues(plan.scenes).map((i) => i.sceneIndex),
+      ...(isHindi ? (plan.scenes || []).map((scene, idx) => (/[A-Za-z]{2,}/.test(String(scene?.narration || '')) ? idx : -1)).filter((idx) => idx >= 0) : []),
+    ])];
+    if (!activeIndices.length) break;
+    const targets = activeIndices.map((sceneIndex) => {
+      const scene = plan.scenes[sceneIndex];
+      return { index: sceneIndex, narration: scene?.narration || '', purpose: scene?.purpose || 'explain' };
     });
     try {
       const repaired = await callJson(llm, [
         {
           role: 'system',
-          content: 'You repair unfinished documentary narration. Complete grammar and meaning naturally using only facts already present in the supplied text. CRITICAL: Never write meta-commentary, notes, or explanations such as "The narration for this segment is incomplete" or "[To be completed]". Output ONLY natural, complete narrative sentences ready to be spoken aloud. Reply with JSON only.',
+          content: `You repair unfinished documentary narration. Complete grammar and meaning naturally using only facts already present in the supplied text.${isHindi ? ' Use simple everyday spoken Hindi (Devanagari script only, ending cleanly with । or ?). Write any English loanwords phonetically in Devanagari (NEVER leave English A-Z letters or heavy Sanskritized words).' : ''} CRITICAL: Never write meta-commentary, notes, or explanations such as "The narration for this segment is incomplete" or "[To be completed]". Output ONLY natural, complete narrative sentences ready to be spoken aloud. Reply with JSON only.`,
         },
         {
           role: 'user',
@@ -1123,6 +1155,7 @@ export async function repairIncompleteNarration(plan, llm) {
         plan.scenes[index].narration = candidate;
       }
       issues = narrationCompletenessIssues(plan.scenes);
+      if (!issues.length && (!isHindi || !(plan.scenes || []).some((s) => /[A-Za-z]{2,}/.test(String(s?.narration || ''))))) break;
     } catch (error) {
       console.warn(`   Narration repair failed (${error.message}). Content QC will block incomplete prose.`);
       break;
@@ -1249,7 +1282,8 @@ const LEGACY_KIND = {
   typography: 'statement', cinematic_title_intro: 'chapter', chapter_title: 'chapter', notification_pop: 'ui', browser: 'ui', terminal: 'code',
 };
 
-export function normalizePlan(raw, { topic = '', niche = '', format = 'shorts', style } = {}) {
+export function normalizePlan(raw, { topic = '', niche = '', format = 'shorts', style, language } = {}) {
+  const effectiveLanguage = str(language || raw?.language) || null;
   const styleId = (style && STYLES[style] && style) || (STYLES[raw?.style] && raw.style) || guessStyle(niche, `${topic} ${raw?.title || ''}`);
   const hue = hexToHue(raw?.brandColor) ?? topicHue(`${raw?.title || topic}`);
   const scenes = [];
@@ -1270,7 +1304,8 @@ export function normalizePlan(raw, { topic = '', niche = '', format = 'shorts', 
       if (!narration) continue;
     }
     if (!/[.!?।]["')\]]*$/.test(narration)) {
-      narration = `${narration}.`;
+      const usesIndic = effectiveLanguage?.startsWith('hi') || /[\u0900-\u097F]/.test(narration);
+      narration = `${narration}${usesIndic ? '।' : '.'}`;
     }
     let kind = KINDS.includes(s.kind) ? s.kind : LEGACY_KIND[s.kind || s.type] || 'subject';
     if (spokenChapter && (s.section || s.purpose === 'chapter')) kind = 'chapter';
@@ -1424,6 +1459,7 @@ export function normalizePlan(raw, { topic = '', niche = '', format = 'shorts', 
     topic,
     niche,
     format,
+    ...(effectiveLanguage ? { language: effectiveLanguage } : {}),
     style: styleId,
     hue,
     scenes,
@@ -1457,6 +1493,7 @@ export function validateContentQuality({ scenes = [], claims = [] } = {}) {
   const genericHookPhrases = [
     'have you ever wondered', 'in this video', 'today we will', 'welcome back',
     'did you know that', 'let us dive in', 'let\'s explore',
+    'इस वीडियो में', 'आज के इस वीडियो में', 'नमस्कार दोस्तों', 'क्या आपने कभी सोचा है',
   ];
   for (const phrase of genericHookPhrases) {
     if (hookText.includes(phrase)) {
@@ -1491,7 +1528,7 @@ export function validateContentQuality({ scenes = [], claims = [] } = {}) {
     }
   }
 
-  const hasQuestionHook = hookText.includes('?') || /\b(why|how|what if|could|is it possible)\b/i.test(hookText);
+  const hasQuestionHook = hookText.includes('?') || /\b(why|how|what if|could|is it possible)\b|(?:क्यों|कैसे|क्या|कौन|कब)/i.test(hookText);
   const payoffScenes = scenes.filter((s) =>
     ['payoff', 'conclusion', 'reveal'].includes(String(s.purpose || '').toLowerCase())
     || ['payoff', 'conclusion', 'reveal'].includes(String(s.contentBeat || '').toLowerCase())

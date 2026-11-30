@@ -1,6 +1,7 @@
 import React from 'react';
-import { AbsoluteFill, Img, Loop, OffthreadVideo, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
+import { AbsoluteFill, Img, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
 import { useTheme } from './theme.js';
+import { CrossfadeVideoLoop } from './CrossfadeVideoLoop.jsx';
 import { evaluateMotionValue } from '../../composition/motion/motionChoreographer.js';
 
 const mediaSrc = (src) => /^(https?:|data:|blob:)/.test(src) ? src : staticFile(String(src).replace(/^[/\\]+/, ''));
@@ -33,7 +34,7 @@ function Text({ element, layout, motionPlan, frame, palette }) {
   }}>{layout.lineBreaks.map((line, index) => <div key={index} style={{ whiteSpace: 'pre' }}>{line}</div>)}</div>;
 }
 
-function Media({ element, geometry, motionPlan, frame }) {
+function Media({ element, geometry, motionPlan, frame, totalDurationInFrames }) {
   const { fps } = useVideoConfig();
   if (!geometry || geometry.activeRange && (frame < geometry.activeRange.startFrame || frame > geometry.activeRange.endFrame)) return null;
   const scale = evaluateMotionValue(motionPlan, element.id, 'cameraScale', frame) || 1;
@@ -52,7 +53,18 @@ function Media({ element, geometry, motionPlan, frame }) {
     filter: `brightness(${geometry.treatment.brightness}) contrast(${geometry.treatment.contrast})`,
   };
   const content = geometry.mediaType === 'video'
-    ? <Loop durationInFrames={playbackFrames}><OffthreadVideo src={mediaSrc(geometry.src)} muted trimBefore={Math.round(start * fps)} durationInFrames={playbackFrames} style={style} /></Loop>
+    ? (
+      <CrossfadeVideoLoop
+        src={mediaSrc(geometry.src)}
+        startSec={start}
+        fps={fps}
+        sourceDurationFrames={playbackFrames}
+        totalFrames={Math.max(1, totalDurationInFrames || motionPlan.durationInFrames)}
+        playbackRate={geometry.playbackRate || 1}
+        seamFrames={geometry.loopTransitionFrames || 24}
+        style={style}
+      />
+    )
     : <Img src={mediaSrc(geometry.src)} style={style} />;
   return <div style={{ position: 'absolute', left: geometry.rect.x, top: geometry.rect.y, width: geometry.rect.width, height: geometry.rect.height, overflow: 'hidden', zIndex: element.zIndex }}>
     {content}
@@ -60,7 +72,7 @@ function Media({ element, geometry, motionPlan, frame }) {
   </div>;
 }
 
-export function MediaSceneRenderer({ solvedScene, motionPlan, frameOffset = 0 }) {
+export function MediaSceneRenderer({ solvedScene, motionPlan, frameOffset = 0, totalDurationInFrames = null }) {
   const frame = Math.max(0, useCurrentFrame() - frameOffset);
   const { palette } = useTheme();
   const elements = Object.values(solvedScene.elements).sort((a, b) => a.zIndex - b.zIndex || a.id.localeCompare(b.id));
@@ -69,7 +81,7 @@ export function MediaSceneRenderer({ solvedScene, motionPlan, frameOffset = 0 })
   return <AbsoluteFill style={{ background: `linear-gradient(145deg, ${palette.bg}, #15181d)`, overflow: 'hidden' }}>
     {layered && primary.mediaType !== 'video' && <><div style={{ position: 'absolute', inset: -40, overflow: 'hidden' }}><Img src={mediaSrc(primary.src)} style={{ width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(36px) brightness(.38)' }} /></div><AbsoluteFill style={{ background: 'rgba(0,0,0,.4)' }} /></>}
     {elements.map((element) => {
-      if (element.kind === 'media') return <Media key={element.id} element={element} geometry={solvedScene.mediaGeometry?.[element.id]} motionPlan={motionPlan} frame={frame} />;
+      if (element.kind === 'media') return <Media key={element.id} element={element} geometry={solvedScene.mediaGeometry?.[element.id]} motionPlan={motionPlan} frame={frame} totalDurationInFrames={totalDurationInFrames} />;
       if (element.kind === 'text' || element.kind === 'annotation') return <Text key={element.id} element={element} layout={solvedScene.textLayout[element.id]} motionPlan={motionPlan} frame={frame} palette={palette} />;
       return null;
     })}

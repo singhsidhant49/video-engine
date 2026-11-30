@@ -1,7 +1,7 @@
-const DIRECT_MEDITATION_RE = /\b(?:meditat(?:e|ion|ive)?|mindfulness|body scan|breathing exercise|guided relaxation|sleep meditation|bedtime meditation|sleep story)\b/i;
-const CALM_CUE_RE = /\b(?:guided|gentle|calming|relax(?:ation|ing)?|bedtime|deep sleep)\b/i;
-const REST_CUE_RE = /\b(?:sleep|breath(?:e|ing)?|rest|unwind)\b/i;
-const WELLNESS_RE = /\b(?:wellness|meditation|relaxation|sleep channel)\b/i;
+const DIRECT_MEDITATION_RE = /\b(?:meditat(?:e|ion|ive)?|mindfulness|body scan|breathing exercise|guided relaxation|sleep meditation|bedtime meditation|sleep story)\b|ध्यान|मेडिटेशन|प्राणायाम|गहरी नींद के लिए/i;
+const CALM_CUE_RE = /\b(?:guided|gentle|calming|relax(?:ation|ing)?|bedtime|deep sleep)\b|शांत|सुकून|आराम|धीम|गाइडेड/i;
+const REST_CUE_RE = /\b(?:sleep|breath(?:e|ing)?|rest|unwind)\b|नींद|सोने|सांस|विश्राम/i;
+const WELLNESS_RE = /\b(?:wellness|meditation|relaxation|sleep channel)\b|ध्यान|शांति|नींद/i;
 
 const finitePositive = (value, fallback) => {
   const number = Number(value);
@@ -44,17 +44,17 @@ export function resolveMeditationSubprofile({ topic = '', niche = '' } = {}) {
   const topicLower = String(topic || '').toLowerCase();
   const nicheLower = String(niche || '').toLowerCase();
   // 1. Give priority to explicit topic keywords:
-  if (/\b(?:morning|wake\s*up|wake|energy|alert|daytime|work\s+break|focus|quick|micro|reset|5\s*min(?:ute)?)\b/.test(topicLower)) {
+  if (/\b(?:morning|wake\s*up|wake|energy|alert|daytime|work\s+break|focus|quick|micro|reset|5\s*min(?:ute)?)\b|सुबह|जाग|ऊर्जा|फोकस|तुरंत|ब्रेक/i.test(topicLower)) {
     return 'quick_mindfulness';
   }
-  if (/\b(?:sleep|bedtime|deep\s+sleep|unwind|night|drift\s+off|insomnia)\b/.test(topicLower)) {
+  if (/\b(?:sleep|bedtime|deep\s+sleep|unwind|night|drift\s+off|insomnia)\b|नींद|सोने|रात|गहरी नींद/i.test(topicLower)) {
     return 'sleep';
   }
   // 2. Fall back to niche cues if the topic itself is neutral:
-  if (/\b(?:sleep|bedtime|night|drift\s+off|insomnia)\b/.test(nicheLower)) {
+  if (/\b(?:sleep|bedtime|night|drift\s+off|insomnia)\b|नींद|सोने|रात/i.test(nicheLower)) {
     return 'sleep';
   }
-  if (/\b(?:morning|daytime|quick|focus)\b/.test(nicheLower)) {
+  if (/\b(?:morning|daytime|quick|focus)\b|सुबह|फोकस/i.test(nicheLower)) {
     return 'quick_mindfulness';
   }
   return 'guided';

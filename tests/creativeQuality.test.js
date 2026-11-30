@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 
 import { conciseThumbnailText, scoreHookQuality, selectStrongestHook, splitThumbnailTextLines } from '../src/services/creativeQuality.js';
 import { strengthenPlanHook } from '../src/services/aiDirectorService.js';
-import { generateVideoPackage } from '../src/services/thumbnailGenerator.js';
+import { enhanceVideoPackageWithThumbnails, generateVideoPackage } from '../src/services/thumbnailGenerator.js';
+import { planThumbnailConcepts, sanitizeCuratedThumbnailText, validateThumbnailConcept } from '../src/services/thumbnailPlanner.js';
+import { buildThumbnailHeroPrompt } from '../src/services/thumbnailImageService.js';
 
 test('hook scoring rejects generic filler and selects concrete tension', () => {
   const generic = scoreHookQuality('Have you ever wondered about sleep?', { topic: 'sleep and memory' });
@@ -74,4 +76,88 @@ test('an explicitly text-free thumbnail experiment never invents fallback copy',
     metadata: { thumbnailOverlayText: '', thumbnailTextMode: 'none' },
   });
   assert.equal(packaged.thumbnails[0].textMode, 'none');
+});
+
+test('thumbnail planner creates high-CTR curiosity specs and validation rejects generic, cluttered, or truncated copy', async () => {
+  assert.equal(sanitizeCuratedThumbnailText("Your brain won't stop"), "YOUR BRAIN WON'T STOP");
+  assert.equal(sanitizeCuratedThumbnailText('Loses money on every'), 'LOSES MONEY');
+
+  const badShort = validateThumbnailConcept({
+    thumbnailText: 'BEFORE AFTER',
+    visualConcept: 'Split screen grid collage with tiny dashboard text',
+  }, { title: 'The Psychology Of Overthinking' });
+  assert.equal(badShort.valid, false);
+  assert.ok(badShort.issues.some((i) => i.code === 'thumbnail_generic_copy'));
+  assert.ok(badShort.issues.some((i) => i.code === 'thumbnail_visual_clutter'));
+
+  const planned = await planThumbnailConcepts({
+    title: 'Understanding The Psychology Of Overthinking',
+    topic: 'Overthinking loops at night',
+    hook: 'Why does your brain keep replaying every embarrassment at 2 AM?',
+    audiencePainDesire: 'People exhausted by racing thoughts who want mental quiet',
+    emotionalAngle: 'frustration and curiosity',
+    language: 'en',
+    llm: { name: 'mock' },
+    call: async () => ({
+      concepts: [
+        {
+          hook: 'Why your brain locks into 2 AM replay loops',
+          thumbnailText: "YOUR BRAIN WON'T STOP",
+          visualConcept: 'Close-up exhausted person staring wide-eyed into soft blue bedside glow at 2 AM, blurred dark bedroom behind',
+          primarySubject: 'wide-eyed exhausted person in bedside glow',
+          emotion: 'anxious exhaustion',
+          composition: 'Expressive face on right third, clean dark negative space on left for 4-word headline',
+          layout: 'text_left_subject_right',
+        },
+        {
+          hook: 'BEFORE AFTER',
+          thumbnailText: 'WHY',
+          visualConcept: 'x',
+        },
+      ],
+    }),
+  });
+
+  assert.equal(planned.length, 3);
+  assert.equal(planned[0].thumbnailText, "YOUR BRAIN WON'T STOP");
+  assert.equal(planned[0].validation.valid, true);
+  assert.notEqual(planned[1].thumbnailText, 'WHY');
+  assert.ok(planned.every((item) => {
+    const wc = item.thumbnailText.split(/\s+/).filter(Boolean).length;
+    return wc >= 2 && wc <= 5 && item.validation.valid;
+  }));
+
+  const heroPrompt = buildThumbnailHeroPrompt({
+    concept: planned[0],
+    title: 'Understanding The Psychology Of Overthinking',
+    topic: 'Overthinking loops at night',
+  });
+  assert.match(heroPrompt, /YOUR BRAIN WON'T STOP/);
+  assert.match(heroPrompt, /wide-eyed exhausted person/);
+  assert.match(heroPrompt, /zero baked-in text/i);
+
+  const basePkg = generateVideoPackage({
+    title: 'Why People Ignore You',
+    topic: 'Social signals of disinterest',
+    scenes: [{ id: 's1', narration: 'They never tell you directly, but one habit reveals they checked out.' }],
+  }, { fps: 30, clips: [] });
+  const enhanced = await enhanceVideoPackageWithThumbnails({
+    videoPackage: basePkg,
+    plan: { title: 'Why People Ignore You', topic: 'Social signals of disinterest', scenes: [{ narration: 'One quiet shift reveals disinterest.' }] },
+    llm: { name: 'mock' },
+    call: async () => ({
+      concepts: [{
+        hook: 'Silent shift when someone loses interest',
+        thumbnailText: "THEY'RE LOSING INTEREST",
+        visualConcept: 'Close-up person turning slightly away while looking at phone under moody warm cafe light, dark negative space on left',
+        primarySubject: 'distracted person turning away',
+        emotion: 'quiet rejection',
+        composition: 'Subject on right, clean dark contrast space left',
+        layout: 'text_left_subject_right',
+      }],
+    }),
+  });
+  assert.equal(enhanced.thumbnails[0].thumbnailText, "THEY'RE LOSING INTEREST");
+  assert.equal(enhanced.thumbnails[0].overlayText, "THEY'RE LOSING INTEREST");
+  assert.equal(enhanced.thumbnails[0].primarySubject, 'distracted person turning away');
 });

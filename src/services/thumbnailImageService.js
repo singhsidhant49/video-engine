@@ -19,22 +19,26 @@ export function buildThumbnailHeroPrompt({
   topic = '',
   niche = '',
 } = {}) {
-  const subject = String(concept.strategicBrief || concept.mainSubject || title || topic).trim();
-  const hook = String(concept.overlayText || '').trim();
+  const visualConcept = String(concept.visualConcept || concept.strategicBrief || concept.mainSubject || title || topic).trim();
+  const primarySubject = String(concept.primarySubject || concept.mainSubject || '').trim();
+  const emotion = String(concept.emotion || 'curiosity and intense realization').trim();
+  const composition = String(concept.composition || '').trim();
+  const hook = String(concept.thumbnailText || concept.overlayText || concept.hook || '').trim();
   const textSide = concept.layout === 'text_right_subject_left' ? 'right' : 'left';
   const subjectSide = textSide === 'left' ? 'right' : 'left';
   const noText = concept.textMode === 'none';
 
   const framing = noText
-    ? 'Full-bleed eye-catching centered YouTube thumbnail composition with one dominant focal subject'
-    : `YouTube thumbnail composition: place the dominant focal subject sharply on the ${subjectSide} half of the frame and keep clean, dark, low-detail atmospheric negative space on the ${textSide} half so bold headline typography can sit cleanly over it`;
+    ? 'Full-bleed 16:9 high-CTR YouTube thumbnail centerpiece photography/visual with one dominant vibrant focal subject centered cleanly'
+    : `16:9 YouTube thumbnail framing: position ${primarySubject || 'the dominant focal subject'} sharply in the ${subjectSide} half with crisp bright key lighting and expressive emotion (${emotion}), while keeping clean, soft, low-clutter darker negative space in the ${textSide} half for bold large mobile headline placement`;
 
   return [
-    `High-CTR clickable YouTube thumbnail hero visual for ${niche ? `a ${niche} channel video` : 'a video'} titled "${title || topic}"`,
-    `Core visual hook${hook ? ` ("${hook}")` : ''}: ${subject}`,
-    framing,
-    'Dramatic directional rim lighting, rich contrast, expressive focal subject clarity even at tiny mobile feed sizes, crisp depth separation',
-    'Pure visual scene only — do NOT render any text, letters, words, logos, watermarks, or split collages inside the image itself',
+    `High-CTR clickable 16:9 YouTube thumbnail visual for ${niche ? `a ${niche} channel video` : 'a video'} titled "${title || topic}"`,
+    `Single clear visual idea${hook ? ` reinforcing "${hook}"` : ''}: ${visualConcept}`,
+    composition || framing,
+    noText ? '' : framing,
+    'Vibrant color separation, bright eye contact or unmistakable hero focal silhouette at 168x94 mobile feed size, crisp rim lighting separating subject from soft bokeh background, cinematic polish — never dark muddy grey, never a multi-panel collage, never a busy screenshot or generic office stock',
+    'Pure artwork/photography ONLY — zero baked-in text, zero letters, zero words, zero numbers, zero logos, zero borders',
   ].filter(Boolean).join('. ');
 }
 

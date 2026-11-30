@@ -40,6 +40,8 @@ export function Captions({ captions }) {
   const subtitleStyle = policy?.style || (policy?.mode === 'COMPACT' ? 'COMPACT_CAPSULE' : (policy?.mode === 'SOFT_SCRIM' ? 'SOFT_SCRIM' : 'CLEAN_TEXT'));
   const isCompact = subtitleStyle === 'COMPACT_CAPSULE';
   const isMinimal = mode === 'minimal' || mode === 'MINIMAL' || isCompact;
+  const renderedChunkText = chunk.text || chunk.words.map((w) => w.text).join(' ');
+  const hasIndicScript = /[\u0900-\u0D7F]/.test(renderedChunkText);
   // Shorts needs larger, phone-readable typography; landscape needs consistent lower safe sizing.
   const scale = isVertical ? 0.94 : (isCompact ? 0.76 : isMinimal ? 0.78 : (style.captions.scale || 0.85));
   const fontSize = Math.round((size.caption || (isVertical ? 64 : 52)) * scale);
@@ -110,7 +112,7 @@ export function Captions({ captions }) {
           fontWeight: isMinimal ? 500 : (style.captions.weight || 600),
           fontSize,
           lineHeight: 1.24,
-          letterSpacing: isHighlight ? '-0.01em' : '0.01em',
+          letterSpacing: hasIndicScript ? 'normal' : (isHighlight ? '-0.01em' : '0.01em'),
           textTransform: upper ? 'uppercase' : 'none',
           color: palette.text,
           textShadow: shadow,
@@ -132,7 +134,7 @@ export function Captions({ captions }) {
         ) : emphasisMode === 'KEYWORD' ? (
           (() => {
             // Highlight the longest / most salient content word in the chunk
-            const clean = (t) => t.replace(/[^\w]/g, '');
+            const clean = (t) => t.replace(/[^\p{L}\p{N}]/gu, '');
             const longest = chunk.words.reduce((max, w) => clean(w.text).length > clean(max.text).length ? w : max, chunk.words[0] || { text: '' });
             return chunk.words.map((w, i) => (
               <span key={i} style={{ color: w.index === longest.index && clean(w.text).length >= 4 ? palette.accent : palette.text }}>

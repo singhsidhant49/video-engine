@@ -200,7 +200,8 @@ export async function runRenderQc(videoFile, timeline) {
         if (shot.asset?.type === 'video') {
           const startTime = Number(shot.asset?.videoTrim?.startTime || 0);
           const endTime = Number(shot.asset?.videoTrim?.endTime);
-          const approvedFrames = Number.isFinite(endTime) && endTime > startTime ? Math.round((endTime - startTime) * fps) : 0;
+          const playbackRate = Math.max(0.5, Math.min(2, Number(shot.asset?.playbackRate) || 1));
+          const approvedFrames = Number.isFinite(endTime) && endTime > startTime ? Math.round(((endTime - startTime) * fps) / playbackRate) : 0;
           if (approvedFrames && shot.durationInFrames > approvedFrames + 1 && shot.asset?.loopSafe !== true) unsafeLoops.push(shot.id);
         }
         previousShot = shot;

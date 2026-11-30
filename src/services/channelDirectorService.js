@@ -58,10 +58,10 @@ SCRIPT CONTRACT:
 10. Meet the duration because the topic warrants it; never repeat or pad to fill time.`;
     const isHindi = normalizeLanguageCode(channel.language) === 'hi';
     const prompt = `Create a complete, publishable ${idea.format === 'shorts' ? 'YouTube Short' : 'landscape YouTube video'} titled "${idea.title}" using a retention-engineered Claude-YouTube structure.
-Channel language: ${isHindi ? 'Hindi (hi) — write spoken narration, title, and on-screen text in natural Devanagari Hindi while keeping visual search queries in English.' : channel.language || 'en'}
+Channel language: ${isHindi ? 'Hindi (hi) — write spoken narration, title, and on-screen text in simple everyday conversational Hindi (Devanagari script only; avoid heavy Sanskritized words; write any English loanwords phonetically in Devanagari like मोटिवेशन or रूटीन with ZERO English A-Z words in narration), while keeping visual search queries in English.' : channel.language || 'en'}
 Primary keyword: ${idea.primaryKeyword}
 Traffic strategy: ${idea.trafficStrategy}
-Opening spoken line (use verbatim in the first 5 seconds): "${idea.spokenHook}"
+Opening spoken line (use verbatim in the first 5 seconds${isHindi ? ', keeping every word in natural Devanagari Hindi' : ''}): "${idea.spokenHook}"
 Narrative arc: ${idea.narrativeArc}
 Content pillar: ${idea.contentPillar}
 Channel niche: ${channel.niche}

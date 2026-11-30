@@ -22,13 +22,17 @@ import { runRenderQc } from '../src/qc/renderQc.js';
 import { StudioSettingsStore } from '../src/server/studioSettingsStore.js';
 import { generateThumbnailHeroImage } from '../src/services/thumbnailImageService.js';
 import { normalizeSelectedVoice, resolveProductionProfile } from '../src/config/videoBrief.js';
-import { normalizeTextForTts, splitTtsText } from '../src/services/ttsService.js';
+import { formatKokoroSpeechInput, normalizeTextForTts, splitTtsText } from '../src/services/ttsService.js';
 import { normalizeToken, tokenizeScript } from '../src/services/alignmentService.js';
 import { resolveWhisperPolicy } from '../src/services/audioAnalysisService.js';
-import { narrationCompletenessIssues, normalizePlan } from '../src/services/aiDirectorService.js';
-import { conciseThumbnailText } from '../src/services/creativeQuality.js';
+import { deterministicCompress, narrationCompletenessIssues, normalizePlan } from '../src/services/aiDirectorService.js';
+import { conciseThumbnailText, scoreHookQuality } from '../src/services/creativeQuality.js';
+import { classifyMeditationPause } from '../src/audio/meditationPacer.js';
+import { isMeditationNarration } from '../src/audio/narrationProfile.js';
 import { buildVideoHashtags } from '../src/services/thumbnailGenerator.js';
 import { brainstormGrowthIdeas } from '../src/services/youtubeGrowthService.js';
+import { chooseTransitions, directSolvedShotTransitions } from '../src/pipeline/timeline.js';
+import { planCrossfadeVideoLoop } from '../src/remotion/engine/crossfadeLoopPlan.js';
 
 const makeChannel = (overrides = {}) => ChannelProfileSchema.parse({
   id: 'auto-lab',
@@ -401,4 +405,99 @@ test('Hindi pipeline support preserves Devanagari scripts, voices, alignment, an
   assert.equal(hiIdeas.length, 2);
   assert.match(hiIdeas[0].title, /[\u0900-\u097F]/);
   assert.match(hiIdeas[0].thumbnailConcept, /[a-zA-Z]/);
+
+  // Hindi pronunciation normalization: decimals, em-dash pauses, Devanagari hyphens, and English loanwords
+  assert.equal(
+    normalizeTextForTts('सेल्फ-अवेयरनेस और motivation 7.5 गुना जरूरी है—समझें।', { language: 'hi' }),
+    'सेल्फ अवेयरनेस और मोटिवेशन 7 दशमलव 5 गुना जरूरी है, समझें।',
+  );
+  assert.equal(
+    formatKokoroSpeechInput('पहला वाक्य खत्म होता है। दूसरा वाक्य शुरू होता है।', { language: 'hi' }),
+    'पहला वाक्य खत्म होता है. दूसरा वाक्य शुरू होता है.',
+  );
+
+  // Hindi sentence-safe compression never slices mid-sentence at a comma or manufactures broken fragments
+  const hiOverlong = {
+    language: 'hi',
+    scenes: [
+      { id: 's1', purpose: 'hook', importance: 5, narration: 'क्या आप जानते हैं कि बदलाव कैसे शुरू होता है?' },
+      { id: 's2', purpose: 'explain', importance: 1, narration: 'पहला वाक्य पूरा यहां खत्म होता है। इमोशनल इंटेलिजेंस की शुरुआत दूसरों से नहीं, बल्कि खुद को समझने से होती है।' },
+      { id: 's3', purpose: 'payoff', importance: 5, narration: 'यही आसान रास्ता काम आता है।' },
+    ],
+  };
+  const hiCompressed = deterministicCompress(hiOverlong, 20);
+  assert.equal(narrationCompletenessIssues(hiCompressed.scenes).length, 0);
+  assert.equal(hiCompressed.script.includes('दूसरों से नहीं.'), false);
+  assert.equal(narrationCompletenessIssues([{ narration: 'इमोशनल इंटेलिजेंस की शुरुआत दूसरों से नहीं.' }]).length, 1);
+
+  // Hindi meditation fallback produces pure Devanagari meditation ideas
+  const hiMedChannel = makeChannel({
+    language: 'hi',
+    niche: 'गहरी नींद और शांति के लिए ध्यान',
+    contentPillars: ['सांस का अभ्यास'],
+    productionDefaults: { contentType: 'meditation', formats: ['landscape'] },
+  });
+  const hiMedIdeas = await brainstormGrowthIdeas(hiMedChannel, { count: 1, useAi: false });
+  assert.match(hiMedIdeas[0].spokenHook, /[\u0900-\u097F]/);
+  assert.doesNotMatch(hiMedIdeas[0].spokenHook, /[a-zA-Z]/);
+
+  // Hindi hook scorer recognizes Devanagari tension, stakes, open loop, and flags generic Hindi filler
+  const strongHiHook = scoreHookQuality('क्या आप जानते हैं कि आपकी एक छोटी गलती दिमाग और नींद पर कितना बड़ा असर डालती है?', { topic: 'नींद और दिमाग' });
+  const weakHiHook = scoreHookQuality('आज के इस वीडियो में हम बात करेंगे।', { topic: 'नींद और दिमाग' });
+  assert.ok(strongHiHook.score >= 75, `expected strong Hindi hook >= 75, got ${strongHiHook.score}`);
+  assert.ok(weakHiHook.score < 40, `expected weak Hindi hook < 40, got ${weakHiHook.score}`);
+
+  // Hindi meditation cue detection & semantic breath pauses
+  assert.equal(isMeditationNarration({ topic: 'गहरी नींद के लिए ध्यान' }), true);
+  assert.equal(classifyMeditationPause('अब धीरे से गहरी सांस अंदर लें।'), 'BREATH_IN');
+  assert.equal(classifyMeditationPause('अपने कंधों को पूरी तरह ढीला छोड़ दें।'), 'BODY_SCAN');
+});
+
+test('transitions keep scene boundaries synchronized and short videos crossfade smoothly across seams', () => {
+  const scenes = Array.from({ length: 6 }, (_, i) => ({
+    id: `med_${i}`, purpose: 'context', tone: 'reflective', intensity: 2,
+    storyboardShots: [{ id: `s_${i}`, visualConcept: `calm ${i}` }],
+  }));
+  const sharedAssets = {
+    med_0: { primary: { src: 'a.mp4' } },
+    med_1: { primary: { src: 'a.mp4' } },
+    med_2: { primary: { src: 'b.mp4' } },
+  };
+  const chosen = chooseTransitions(
+    { scenes }, scenes.map(() => ({ family: 'image' })), { transitions: { perMinute: 3 } },
+    30, 1800, { useMediaEditorial: true }, { contentType: 'meditation' }, sharedAssets,
+  );
+  assert.equal(chosen[1], 'cut');
+
+  const shotA = { id: 's1', storyboardShotId: 's1', sceneId: 'med_0', asset: { type: 'video', src: 'a.mp4' }, enter: { type: 'cut', frames: 0 }, exit: { type: 'cut', frames: 0 }, durationInFrames: 240, from: 0 };
+  const shotB = { id: 's2', storyboardShotId: 's2', sceneId: 'med_1', asset: { type: 'video', src: 'a.mp4' }, enter: { type: 'dissolve', frames: 24 }, exit: { type: 'cut', frames: 0 }, durationInFrames: 240, from: 0 };
+  const clips = [
+    { id: 'c01', enter: { type: 'cut', frames: 0 }, exit: { type: 'dissolve', frames: 24 }, shots: [shotA] },
+    { id: 'c02', enter: { type: 'dissolve', frames: 24 }, exit: { type: 'cut', frames: 0 }, transitionPolicy: 'SHORT_DISSOLVE', shots: [shotB] },
+  ];
+  directSolvedShotTransitions({ clips, scenes: [scenes[0], scenes[1]], fps: 30, productionProfile: { contentType: 'meditation' } });
+  assert.deepEqual(clips[0].exit, clips[1].enter);
+  assert.deepEqual(shotA.exit, shotB.enter);
+
+  const slowedSinglePass = planCrossfadeVideoLoop({
+    fps: 30,
+    sourceDurationFrames: 330,
+    totalFrames: 450,
+    playbackRate: 0.72,
+    seamFrames: 28,
+  });
+  assert.equal(slowedSinglePass.needsLoop, false);
+
+  const crossfadePlan = planCrossfadeVideoLoop({
+    fps: 30,
+    sourceDurationFrames: 240,
+    totalFrames: 600,
+    playbackRate: 0.68,
+    seamFrames: 28,
+  });
+  assert.equal(crossfadePlan.needsLoop, true);
+  assert.ok(crossfadePlan.iterations.length >= 2);
+  assert.equal(crossfadePlan.iterations[0].fadeInFrames, 0);
+  assert.equal(crossfadePlan.iterations[1].fadeInFrames, 28);
+  assert.ok(crossfadePlan.iterations[1].from < crossfadePlan.iterations[0].durationInFrames);
 });

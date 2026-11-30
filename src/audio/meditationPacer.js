@@ -3,7 +3,7 @@ import path from 'node:path';
 import wavefile from 'wavefile';
 import { config } from '../config/index.js';
 import { ttsCache } from '../core/cache/cacheManager.js';
-import { appendWavSilence, requestKokoroSpeech } from '../services/ttsService.js';
+import { appendWavSilence, formatKokoroSpeechInput, normalizeTextForTts, requestKokoroSpeech } from '../services/ttsService.js';
 
 const { WaveFile } = wavefile;
 
@@ -57,13 +57,13 @@ export const MEDITATION_SUBPROFILES = Object.freeze({
   },
 });
 
-const BREATH_IN_RE = /\b(?:breathe?\s+in|inhale|deep\s+breath\s+in|drawing\s+(?:the\s+)?air\s+in|take\s+a\s+(?:slow\s+|deep\s+)?breath\s+in|filling\s+your\s+lungs)\b/i;
-const BREATH_OUT_RE = /\b(?:breathe?\s+out|exhale|let\s+(?:it\s+)?go|release\s+(?:the\s+)?breath|slowly\s+breathe\s+out|letting\s+go|sigh\s+out|breathe\s+away)\b/i;
-const BREATH_HOLD_RE = /\b(?:hold\s+(?:gently|your\s+breath|at\s+the\s+top|for\s+a\s+moment)|pause\s+gently|gentle\s+pause|retain)\b/i;
-const BODY_SCAN_RE = /\b(?:jaw|shoulders?|forehead|neck|chest|belly|stomach|spine|hands?|feet|legs?|toes?|muscles?|soften|relax\s+your|release\s+tension|heavy|weight\s+of\s+your\s+body|physical\s+body|body\s+scan|sensations?)\b/i;
-const VISUALIZATION_RE = /\b(?:imagine|visualiz(?:e|ing)|picture|see\s+in\s+your\s+mind|warm\s+light|golden|ocean|river|stream|sky|clouds?|forest|glow|safe\s+place|sunlight)\b/i;
-const SECTION_TRANSITION_RE = /\b(?:now\s+gently|as\s+we\s+(?:begin|conclude|close)|for\s+the\s+next\s+few\s+moments|simply\s+rest|when\s+you\s+are\s+ready|bringing\s+awareness\s+back|returning\s+to\s+the\s+room|take\s+your\s+time|concluding\s+this\s+practice)\b/i;
-const REFLECTION_RE = /\b(?:notice|observe|allow|feel|be\s+aware|without\s+judgment|space|stillness|peace|silence|presence|quiet|witness|rest\s+here)\b/i;
+const BREATH_IN_RE = /\b(?:breathe?\s+in|inhale|deep\s+breath\s+in|drawing\s+(?:the\s+)?air\s+in|take\s+a\s+(?:slow\s+|deep\s+)?breath\s+in|filling\s+your\s+lungs)\b|सांस\s*(?:अंदर|भीतर|लें|भरें)/i;
+const BREATH_OUT_RE = /\b(?:breathe?\s+out|exhale|let\s+(?:it\s+)?go|release\s+(?:the\s+)?breath|slowly\s+breathe\s+out|letting\s+go|sigh\s+out|breathe\s+away)\b|सांस\s*(?:बाहर|छोड़ें|निकालें)|धीरे\s*से\s*छोड़/i;
+const BREATH_HOLD_RE = /\b(?:hold\s+(?:gently|your\s+breath|at\s+the\s+top|for\s+a\s+moment)|pause\s+gently|gentle\s+pause|retain)\b|सांस\s*(?:रोक|थाम)|कुछ\s*पल\s*रुक/i;
+const BODY_SCAN_RE = /\b(?:jaw|shoulders?|forehead|neck|chest|belly|stomach|spine|hands?|feet|legs?|toes?|muscles?|soften|relax\s+your|release\s+tension|heavy|weight\s+of\s+your\s+body|physical\s+body|body\s+scan|sensations?)\b|कंध[ोंो]|जबड़[ेा]|माथ[ेा]|गर्दन|सीन[ेा]|पेट|हाथ|पैर|शरीर|ढीला\s*छोड़|तनाव\s*(?:छोड़|कम)/i;
+const VISUALIZATION_RE = /\b(?:imagine|visualiz(?:e|ing)|picture|see\s+in\s+your\s+mind|warm\s+light|golden|ocean|river|stream|sky|clouds?|forest|glow|safe\s+place|sunlight)\b|कल्पना|रोशनी|समुद्र|नदी|आसमान|बादल|जंगल|चांदनी/i;
+const SECTION_TRANSITION_RE = /\b(?:now\s+gently|as\s+we\s+(?:begin|conclude|close)|for\s+the\s+next\s+few\s+moments|simply\s+rest|when\s+you\s+are\s+ready|bringing\s+awareness\s+back|returning\s+to\s+the\s+room|take\s+your\s+time|concluding\s+this\s+practice)\b|अगले\s*कुछ\s*पल|जब\s*(?:आप\s*)?तैयार|धीरे\s*से\s*वापस|इस\s*अभ्यास/i;
+const REFLECTION_RE = /\b(?:notice|observe|allow|feel|be\s+aware|without\s+judgment|space|stillness|peace|silence|presence|quiet|witness|rest\s+here)\b|महसूस|ध्यान\s*दें|मौन|शांति|सुकून|विश्राम/i;
 
 /**
  * Classifies a meditation phrase into a semantic pause category.
@@ -158,9 +158,12 @@ export function segmentMeditationText(text = '', subprofile = 'guided') {
 /**
  * Fetch raw TTS audio WAV buffer for a single phrase from Kokoro TTS.
  */
-async function fetchKokoroWav(text, { voice, speed, signal }) {
+async function fetchKokoroWav(text, { voice, speed, language = 'en', signal }) {
+  const resolvedLang = /[\u0900-\u097F]/.test(String(text || '')) ? 'hi' : language;
+  const spokenText = normalizeTextForTts(text, { language: resolvedLang });
+  const kokoroInput = formatKokoroSpeechInput(spokenText, { language: resolvedLang });
   // Check TTS Cache first
-  const cached = await ttsCache.get({ text, voice, speed });
+  const cached = await ttsCache.get({ text: spokenText, voice, speed });
   if (cached.hit && cached.wavPath) {
     return await fs.readFile(cached.wavPath);
   }
@@ -171,7 +174,7 @@ async function fetchKokoroWav(text, { voice, speed, signal }) {
     timeoutMs: 180_000,
     payload: {
         model: 'kokoro',
-        input: text,
+        input: kokoroInput,
         voice,
         response_format: 'wav',
         speed,
@@ -179,7 +182,7 @@ async function fetchKokoroWav(text, { voice, speed, signal }) {
   });
   const arrayBuffer = await response.arrayBuffer();
   const rawBuffer = Buffer.from(arrayBuffer);
-  await ttsCache.set({ text, voice, speed }, rawBuffer);
+  await ttsCache.set({ text: spokenText, voice, speed }, rawBuffer);
   return rawBuffer;
 }
 
@@ -208,6 +211,7 @@ export async function generateMeditationSpeech({
   targetDurationSec = null,
   allowedMinDuration = null,
   allowedMaxDuration = null,
+  language = 'en',
   signal,
 }) {
   if (signal?.aborted) throw Object.assign(new Error('Meditation audio generation cancelled'), { name: 'AbortError' });
@@ -254,7 +258,7 @@ export async function generateMeditationSpeech({
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const phraseWavBuf = await fetchKokoroWav(item.text, { voice, speed, signal });
+    const phraseWavBuf = await fetchKokoroWav(item.text, { voice, speed, language, signal });
 
     const wf = new WaveFile(phraseWavBuf);
     wf.toBitDepth('32f');

@@ -28,6 +28,8 @@ export const MediaAnalysisSchema = z.object({
     score: z.number().min(0).max(1).optional(),
     reason: z.string().optional(),
   }).strict().optional(),
+  playbackRate: z.number().positive().optional(),
+  loopTransitionFrames: z.number().int().nonnegative().optional(),
   editorialJudgment: z.any().optional(),
   unknownFields: z.array(z.string()),
 }).strict();

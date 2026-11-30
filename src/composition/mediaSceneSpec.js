@@ -42,6 +42,8 @@ export function normalizeMediaAnalysis(asset, format = 'landscape') {
       score: asset.videoTrim.score != null ? clamp01(asset.videoTrim.score) : undefined,
       reason: asset.videoTrim.reason || undefined,
     } : undefined,
+    playbackRate: asset?.playbackRate != null ? Number(asset.playbackRate) : undefined,
+    loopTransitionFrames: asset?.loopTransitionFrames != null ? Number(asset.loopTransitionFrames) : undefined,
     editorialJudgment: asset?.editorialJudgment || undefined,
     unknownFields,
   };

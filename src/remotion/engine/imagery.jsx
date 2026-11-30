@@ -1,7 +1,8 @@
 import React from 'react';
-import { AbsoluteFill, Img, Loop, OffthreadVideo, Sequence, staticFile, useCurrentFrame, useVideoConfig, interpolate } from 'remotion';
+import { AbsoluteFill, Img, Sequence, staticFile, useCurrentFrame, useVideoConfig, interpolate } from 'remotion';
 import { useTheme } from './theme.js';
 import { ease } from './motion.js';
+import { CrossfadeVideoLoop } from './CrossfadeVideoLoop.jsx';
 
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -90,15 +91,16 @@ export function CameraVideo({ shot, filter, box }) {
     : 0;
   return (
     <div style={{ position: 'absolute', left: box?.x ?? 0, top: box?.y ?? 0, width: W, height: H, overflow: 'hidden' }}>
-      <Loop durationInFrames={Math.max(1, selectedWindowFrames || shot.durationInFrames || 1)}>
-        <OffthreadVideo
-          src={staticFile(normalizeStaticPath(shot.src))}
-          muted
-          trimBefore={Math.max(0, Math.round(selectedStart * fps))}
-          durationInFrames={Math.max(1, selectedWindowFrames || shot.durationInFrames || 1)}
-          style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${s})`, filter }}
-        />
-      </Loop>
+      <CrossfadeVideoLoop
+        src={staticFile(normalizeStaticPath(shot.src))}
+        startSec={selectedStart}
+        fps={fps}
+        sourceDurationFrames={Math.max(1, selectedWindowFrames || shot.durationInFrames || 1)}
+        totalFrames={Math.max(1, shot.durationInFrames || 1)}
+        playbackRate={shot.asset?.playbackRate || 1}
+        seamFrames={shot.asset?.loopTransitionFrames || 24}
+        style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${s})`, filter }}
+      />
     </div>
   );
 }

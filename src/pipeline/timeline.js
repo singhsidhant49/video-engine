@@ -39,6 +39,12 @@ const CAPTION_YIELD = new Set(['statement', 'chapter', 'quote', 'stat', 'process
 // The production edit vocabulary is deliberately limited to clean cuts and
 // conventional 0.5-0.67 second cross dissolves (15-20 frames).
 const TRANSITION_FRAMES = { cut: 0, dissolve: 16 };
+function dissolveFramesFor(contentType, fps = 30) {
+  const type = String(contentType || '').toLowerCase().trim();
+  if (type === 'meditation') return Math.min(24, Math.max(18, Math.round(fps * 0.8)));
+  if (['audiobook', 'story', 'documentary'].includes(type)) return Math.min(22, Math.max(16, Math.round(fps * 0.6)));
+  return Math.min(20, Math.max(15, Math.round(fps * 0.53)));
+}
 const OVERLAY_TRANSITIONS = new Set();
 const STOPWORDS = new Set(['the', 'a', 'an', 'of', 'to', 'and', 'in', 'on', 'for', 'with', 'at', 'by', 'or', 'is', 'are', 'was', 'its', 'it', 'this', 'that']);
 
@@ -335,10 +341,13 @@ export function chooseTransitions(plan, specs, style, fps, totalFrames, visualPo
   let consecutiveDissolves = 0;
   let scenesSinceDissolve = 99;
   const minScenesBetweenDissolves = isMeditation ? 0 : 2;
-  const maxConsecutive = isMeditation ? 2 : 1;
+  const maxConsecutive = isMeditation ? 3 : 1;
   plan.scenes.forEach((scene, index) => {
     if (index === 0) return;
     const previous = plan.scenes[index - 1];
+    const prevAssetSrc = assets?.[previous.id]?.primary?.src;
+    const currAssetSrc = assets?.[scene.id]?.primary?.src;
+    const sameSceneAsset = Boolean(prevAssetSrc && currAssetSrc && prevAssetSrc === currAssetSrc);
     const reason = transitionReasonFor(scene, previous);
     const softTone = ['somber', 'reflective', 'hopeful'].includes(scene.tone) || scene.treatment === 'quiet';
     const isSectionBreak = scene.section || reason === TRANSITION_REASON.SECTION_CHANGE;
@@ -347,7 +356,7 @@ export function chooseTransitions(plan, specs, style, fps, totalFrames, visualPo
     const semanticPause = isMeditation || isSectionBreak || isMajorPayoff
       || (softTone && [TRANSITION_REASON.CONTINUATION, TRANSITION_REASON.REVEAL].includes(reason))
       || (naturalProgression && [TRANSITION_REASON.CONTINUATION, TRANSITION_REASON.NEW_IDEA].includes(reason));
-    if (budget > 0 && semanticPause && consecutiveDissolves < maxConsecutive && (isMeditation || scenesSinceDissolve >= minScenesBetweenDissolves)) {
+    if (!sameSceneAsset && budget > 0 && semanticPause && consecutiveDissolves < maxConsecutive && (isMeditation || scenesSinceDissolve >= minScenesBetweenDissolves)) {
       out[index] = 'dissolve';
       budget--;
       consecutiveDissolves++;
@@ -360,12 +369,12 @@ export function chooseTransitions(plan, specs, style, fps, totalFrames, visualPo
   let currentDissolves = out.slice(1).filter((t) => t === 'dissolve').length;
   if (isMeditation && currentDissolves < minimumDissolves) {
     for (let i = 1; i < plan.scenes.length && currentDissolves < minimumDissolves; i++) {
+      const prevAssetSrc = assets?.[plan.scenes[i - 1]?.id]?.primary?.src;
+      const currAssetSrc = assets?.[plan.scenes[i]?.id]?.primary?.src;
+      if (prevAssetSrc && currAssetSrc && prevAssetSrc === currAssetSrc) continue;
       if (out[i] !== 'dissolve') {
-        const prevPrevIsDissolve = i >= 2 && out[i - 2] === 'dissolve';
-        const prevIsDissolve = out[i - 1] === 'dissolve';
-        const nextIsDissolve = out[i + 1] === 'dissolve';
-        const nextNextIsDissolve = i + 2 < plan.scenes.length && out[i + 2] === 'dissolve';
-        if ((prevIsDissolve && prevPrevIsDissolve) || (nextIsDissolve && nextNextIsDissolve) || (prevIsDissolve && nextIsDissolve)) continue;
+        const recentDissolves = (out[i - 1] === 'dissolve' ? 1 : 0) + (i >= 2 && out[i - 2] === 'dissolve' ? 1 : 0) + (i >= 3 && out[i - 3] === 'dissolve' ? 1 : 0);
+        if (recentDissolves >= maxConsecutive) continue;
         out[i] = 'dissolve';
         currentDissolves++;
       }
@@ -449,9 +458,8 @@ export function directSolvedShotTransitions({ clips, scenes = [], fps = 30, medi
   let previousWasDissolve = false;
   let shotsSinceDissolve = 99;
   const minShotsBetweenDissolves = isMeditation ? 0 : 2;
-  const maxConsecutive = isMeditation ? 2 : 1;
-  // Standardized duration: 15-20 frames (~0.5s-0.67s)
-  const dissolveFrames = Math.min(20, Math.max(15, Math.round(fps * 0.53)));
+  const maxConsecutive = isMeditation ? 3 : 1;
+  const dissolveFrames = dissolveFramesFor(productionProfile?.contentType, fps);
 
   entries.forEach((entry, index) => {
     const { shot, clip } = entry;
@@ -468,8 +476,7 @@ export function directSolvedShotTransitions({ clips, scenes = [], fps = 30, medi
     const previous = previousEntry.shot;
     const scene = sceneById.get(shot.sceneId) || scenes[entry.clipIndex] || {};
     const spec = mediaSceneSpecs?.[shot.mediaSceneSpecId || shot.storyboardShotId];
-    const bothImages = previous.asset?.type !== 'video' && shot.asset?.type !== 'video';
-    const canDissolveMedia = isMeditation || bothImages;
+    const canDissolveMedia = true;
     const calm = ['reflective', 'somber', 'hopeful'].includes(scene.tone) || scene.treatment === 'quiet';
     const isSameAsset = Boolean(previous.asset?.src && shot.asset?.src && previous.asset.src === shot.asset.src);
     const detailChange = shot.role === 'detail' || spec?.imageChangeReason === 'newDetail' || isSameAsset;
@@ -481,17 +488,14 @@ export function directSolvedShotTransitions({ clips, scenes = [], fps = 30, medi
     const semanticDissolve = sceneBoundary
       ? clip.enter?.type === 'dissolve' || reason === TRANSITION_REASON.SECTION_CHANGE || (calm && reason === TRANSITION_REASON.CONTINUATION)
       : canDissolveMedia && (detailChange || calm || isMeditation);
-    // A dissolve between two instances of the same still exposes the camera
-    // reset as a ghosted jump. Repeated assets use a stitched camera state and
-    // a clean continuity cut. Scene-boundary dissolves may only use the edit
-    // handle allocated before clip positions were compiled.
+    // Keep scene-boundary clips strictly aligned with the pre-allocated edit
+    // handle (`clip.from` / `clip.cutAt` / `previousClip.exit`) so incoming clips
+    // never snap on top of an outgoing dissolve mid-overlap.
     const allocatedSceneDissolve = sceneBoundary && clip.enter?.type === 'dissolve' && clip.enter.frames > 0;
     const canUseInternal = remainingDissolves > 0 && consecutiveDissolves < maxConsecutive && (isMeditation || shotsSinceDissolve >= minShotsBetweenDissolves) && semanticDissolve;
-    const useDissolve = isSameAsset
-      ? false
-      : sceneBoundary
-        ? allocatedSceneDissolve
-        : canUseInternal;
+    const useDissolve = sceneBoundary
+      ? allocatedSceneDissolve
+      : (!isSameAsset && canUseInternal);
     const appliedFrames = useDissolve && sceneBoundary ? clip.enter.frames : useDissolve ? dissolveFrames : 0;
     const decision = useDissolve
       ? { type: 'dissolve', frames: appliedFrames, policy: 'SHORT_DISSOLVE', reason, anchor: null }
@@ -501,6 +505,9 @@ export function directSolvedShotTransitions({ clips, scenes = [], fps = 30, medi
       clip.enter = { type: decision.type, frames: decision.frames };
       clip.transitionPolicy = decision.policy;
       clip.transitionAnchor = null;
+      if (previousEntry.clip) {
+        previousEntry.clip.exit = { type: decision.type, frames: decision.frames };
+      }
     }
     if (useDissolve) {
       remainingDissolves--;
@@ -692,8 +699,10 @@ export function buildTimeline({ plan, specs, narration, assets, sfx, bgm, videoI
     const spec = specs[i];
     const tin = transitions[i];
     const tout = transitions[i + 1] || 'cut';
-    const overlapIn = OVERLAY_TRANSITIONS.has(tin) ? 0 : TRANSITION_FRAMES[tin];
-    const overlapOut = OVERLAY_TRANSITIONS.has(tout) ? 0 : TRANSITION_FRAMES[tout];
+    const styleDissolveFrames = dissolveFramesFor(productionProfile?.contentType, fps);
+    const transitionFrameLookup = { cut: 0, dissolve: styleDissolveFrames };
+    const overlapIn = OVERLAY_TRANSITIONS.has(tin) ? 0 : (transitionFrameLookup[tin] ?? TRANSITION_FRAMES[tin] ?? 0);
+    const overlapOut = OVERLAY_TRANSITIONS.has(tout) ? 0 : (transitionFrameLookup[tout] ?? TRANSITION_FRAMES[tout] ?? 0);
     const from = cuts[i] - Math.floor(overlapIn / 2);
     const to = cuts[i + 1] + Math.ceil(overlapOut / 2);
     const clipDur = Math.max(1, Math.min(totalFrames, to) - Math.max(0, from));
@@ -764,7 +773,22 @@ export function buildTimeline({ plan, specs, narration, assets, sfx, bgm, videoI
               endTime: Number(newEndTime.toFixed(3)),
             };
           } else if (sourceDur > 0 && sourceDur < shotDurationSec) {
-            asset.loopSafe = true;
+            const fullEnd = sourceDur;
+            asset.videoTrim = {
+              ...(asset.videoTrim || {}),
+              startTime: 0,
+              endTime: Number(fullEnd.toFixed(3)),
+            };
+            const isCalm = ['meditation', 'audiobook'].includes(productionProfile?.contentType);
+            const minRate = isCalm ? 0.68 : 0.78;
+            const idealRate = sourceDur / Math.max(0.5, shotDurationSec * 1.02);
+            const playbackRate = Number(Math.max(minRate, Math.min(1, idealRate)).toFixed(3));
+            asset.playbackRate = playbackRate;
+            const effectiveDurationSec = sourceDur / playbackRate;
+            if (shotDurationSec > effectiveDurationSec + 0.05) {
+              asset.loopSafe = true;
+              asset.loopTransitionFrames = isCalm ? 28 : 20;
+            }
           }
         }
       }

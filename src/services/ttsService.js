@@ -7,6 +7,26 @@ import { normalizeTextForTts } from '../audio/ttsTextNormalizer.js';
 
 export { normalizeTextForTts };
 
+/**
+ * Prepares normalized text specifically for Kokoro phonemization.
+ * Kokoro Hindi silently drops Devanagari danda `।` without inserting a pause,
+ * whereas `.` preserves natural sentence pause boundaries.
+ */
+export function formatKokoroSpeechInput(text, { language = 'en' } = {}) {
+  const s = String(text || '').trim();
+  if (!s) return '';
+  const lang = String(language || 'en').trim().toLowerCase();
+  if (lang === 'hi' || lang === 'hindi' || lang.startsWith('hi-')) {
+    return s
+      .replace(/।\s*/g, '. ')
+      .replace(/\s+([.!?])/g, '$1')
+      .replace(/\.{2,}/g, '.')
+      .replace(/[ \t]+/g, ' ')
+      .trim();
+  }
+  return s;
+}
+
 const { WaveFile } = wavefile;
 const TTS_CHUNK_CHARS = 2800;
 const RETRYABLE_TTS_ERROR_CODES = new Set([
@@ -276,7 +296,8 @@ export async function generateSpeech({
   console.log(`🗣️  Generating Kokoro TTS audio (Voice: ${voice}, Speed: ${speed})...`);
 
   try {
-    const timeoutMs = Math.min(15 * 60_000, Math.max(120_000, spokenText.length * 45));
+    const kokoroInput = formatKokoroSpeechInput(spokenText, { language });
+    const timeoutMs = Math.min(15 * 60_000, Math.max(120_000, kokoroInput.length * 45));
     // Fetch raw WAV from Kokoro for instant zero-loss Whisper alignment
     const response = await requestKokoroSpeech({
       url: config.kokoro.url,
@@ -284,7 +305,7 @@ export async function generateSpeech({
       timeoutMs,
       payload: {
           model: 'kokoro',
-          input: spokenText,
+          input: kokoroInput,
           voice: voice,
           response_format: 'wav',
           speed: speed,

@@ -22,7 +22,7 @@ import { releaseVisionClassifier } from '../assets/visualInspectionService.js';
 import { buildStoryboard } from './visualStoryboardDirector.js';
 import { evaluateContinuity, buildPacingDiagnostics } from './continuityDirector.js';
 import { reviewVisualPlan, applySceneRepairs, reviewRenderedFrames } from '../services/visualCriticService.js';
-import { generateVideoPackage } from '../services/thumbnailGenerator.js';
+import { generateVideoPackage, enhanceVideoPackageWithThumbnails } from '../services/thumbnailGenerator.js';
 import { generateThumbnailHeroImage } from '../services/thumbnailImageService.js';
 import { buildTimeline, rngFrom, sceneWordRanges } from './timeline.js';
 import { synthesizeWithSay } from '../services/devTts.js';
@@ -530,6 +530,7 @@ export async function createFacelessVideo({
               targetDurationSec: durationBudget.targetNarrationSec || targetDuration,
               allowedMinDuration: durationBudget.allowedMinDuration,
               allowedMaxDuration: durationBudget.allowedMaxDuration,
+              language: productionProfile.language,
               signal,
             });
             if (Array.isArray(medResult.segments) && Array.isArray(plan.scenes)) {
@@ -583,7 +584,7 @@ export async function createFacelessVideo({
             const measuredWps = currentWords / Math.max(1, actualSec);
             const targetWords = Math.max(currentWords + 10, Math.round(durationBudget.targetNarrationSec * measuredWps));
             const scriptBeforeExpansion = plan.script;
-            plan = await expandPlanScript(plan, targetWords, Math.round(targetWords * 0.92));
+            plan = await expandPlanScript(plan, targetWords, Math.round(targetWords * 0.92), undefined, 0, { language: productionProfile.language });
             if (plan.script !== scriptBeforeExpansion) {
               expansionPasses++;
               plan.expansionPasses = expansionPasses;
@@ -623,7 +624,8 @@ export async function createFacelessVideo({
             actualDurationSec: actualSec,
             budget: durationBudget,
           });
-          plan = await compressPlanScript(plan, newTargetWords, newMaxWords);
+          plan = await compressPlanScript(plan, newTargetWords, newMaxWords, undefined, { language: productionProfile.language });
+          plan = await repairIncompleteNarration(plan, undefined, { language: productionProfile.language });
           const repairedWords = plan.script.split(/\s+/).filter(Boolean).length;
           if (plan.script !== scriptBeforeCompression && repairedWords < currentWords) {
             compressionPasses++;
@@ -1529,6 +1531,23 @@ export async function createFacelessVideo({
           result.thumbnail = thumbnailPath;
           console.log(`   ✓ [Reused] thumbnail.png: ${thumbnailPath}`);
         } else {
+          if (!offline) {
+            try {
+              videoPackage = await enhanceVideoPackageWithThumbnails({
+                videoPackage,
+                plan: executionPlan,
+                metadata: normalizedBrief?.metadata || {},
+                channelProfile,
+              });
+              await save('package.json', videoPackage);
+              const primaryThumb = videoPackage.thumbnails?.[0];
+              if (primaryThumb?.thumbnailText) {
+                console.log(`   🎯 Planned thumbnail hook: "${primaryThumb.thumbnailText}" (${primaryThumb.emotion || 'curiosity'})`);
+              }
+            } catch (thumbPlanErr) {
+              console.warn(`   ⚠️ Thumbnail concept enhancement warning (${thumbPlanErr.message}); using base package.`);
+            }
+          }
           const videoDuration = Math.max(1, Number(result.durationSeconds || timeline.durationInFrames / timeline.fps || 10));
           const storyMomentRatios = [0.08, 0.34, 0.78];
           const heroFramePaths = [];
