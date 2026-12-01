@@ -120,6 +120,19 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
           >
             {textLines.map((line, index) => {
               const isPowerLine = textLines.length > 1 && index === textLines.length - 1;
+              if (textLines.length === 1) {
+                const lineWords = line.split(/\s+/).filter(Boolean);
+                if (lineWords.length >= 2) {
+                  const head = lineWords.slice(0, -1).join(' ');
+                  const tail = lineWords.at(-1);
+                  return (
+                    <div key={`${index}-${line}`} style={{ whiteSpace: 'nowrap' }}>
+                      <span style={{ color: textColor }}>{head} </span>
+                      <span style={{ color: highlight }}>{tail}</span>
+                    </div>
+                  );
+                }
+              }
               return (
                 <div
                   key={`${index}-${line}`}

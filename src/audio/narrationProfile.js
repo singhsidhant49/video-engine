@@ -67,9 +67,11 @@ export function resolveNarrationProfile({
   niche = '',
   contentType = '',
   format = 'landscape',
+  language = 'en',
   baseSpeed = null,
   meditationSpeed = 0.76,
 } = {}) {
+  const isHindi = String(language || 'en').trim().toLowerCase().startsWith('hi');
   const isShorts = format === 'shorts';
   const defaultBaseSpeed = isShorts ? 1.15 : 1.02;
   const normalSpeed = finitePositive(baseSpeed, defaultBaseSpeed);
@@ -115,8 +117,8 @@ export function resolveNarrationProfile({
   const speechRateWps = meditation
     ? (isShorts ? Number((2.10 * speed).toFixed(2)) : Number((1.55 * speed).toFixed(2)))
     : isShorts
-      ? Number((2.55 * speed).toFixed(2))
-      : Number((2.45 * speed).toFixed(2));
+      ? Number(((isHindi ? 2.65 : 2.55) * speed).toFixed(2))
+      : Number(((isHindi ? 2.85 : 2.45) * speed).toFixed(2));
 
   const targetLufs = meditation
     ? -18

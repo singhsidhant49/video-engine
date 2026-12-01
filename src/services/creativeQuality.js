@@ -74,6 +74,9 @@ export function conciseThumbnailText(value, { maxWords = 4, maxCharacters = 28 }
 export function splitThumbnailTextLines(value, { maxLines = 3, maxWords = 5 } = {}) {
   const items = words(value).slice(0, Math.max(1, maxWords));
   if (items.length <= 1) return items;
+  if (items.length === 2 && maxLines >= 2 && items.join(' ').length >= 9) {
+    return items;
+  }
   const lineCount = Math.min(maxLines, items.length >= 4 ? 3 : 2);
   const totalCharacters = items.reduce((sum, item) => sum + item.length, 0);
   const target = totalCharacters / lineCount;
@@ -83,7 +86,8 @@ export function splitThumbnailTextLines(value, { maxLines = 3, maxWords = 5 } = 
     const remainingWords = items.length - index;
     const remainingLines = lineCount - lines.length;
     const nextLength = [...current, items[index]].join(' ').length;
-    if (current.length && remainingWords >= remainingLines && nextLength > target + 2) {
+    const forceThreeWordSplit = items.length === 3 && lineCount === 2 && current.length >= 2 && remainingWords === 1;
+    if (current.length && ((remainingWords >= remainingLines && nextLength > target + 2) || forceThreeWordSplit)) {
       lines.push(current.join(' '));
       current = [];
     }

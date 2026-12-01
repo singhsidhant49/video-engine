@@ -176,7 +176,22 @@ export function splitTtsText(text, maxChars = TTS_CHUNK_CHARS) {
   return chunks.filter(Boolean);
 }
 
-async function joinWavFiles(files, gapMs = 120, silenceMs = 500) {
+function detectSpeechSampleBounds(samples, sampleRate = 24000, threshold = 0.008) {
+  if (!samples?.length) return { speechStartSec: 0, speechEndSec: 0 };
+  let first = 0;
+  while (first < samples.length && Math.abs(samples[first]) < threshold) first++;
+  let last = samples.length - 1;
+  while (last > first && Math.abs(samples[last]) < threshold) last--;
+  const padSamples = Math.round(sampleRate * 0.03);
+  first = Math.max(0, first - padSamples);
+  last = Math.min(samples.length - 1, last + padSamples);
+  return {
+    speechStartSec: Number((first / sampleRate).toFixed(4)),
+    speechEndSec: Number((Math.max(first + 1, last) / sampleRate).toFixed(4)),
+  };
+}
+
+async function joinWavFiles(files, gapMs = 120, silenceMs = 500, texts = []) {
   const tracks = [];
   let sampleRate = null;
   let totalSamples = 0;
@@ -192,17 +207,28 @@ async function joinWavFiles(files, gapMs = 120, silenceMs = 500) {
   }
   const gapSamples = Math.max(0, Math.round((sampleRate || 0) * gapMs / 1000));
   const joined = new Float32Array(totalSamples + gapSamples * Math.max(0, tracks.length - 1));
+  const segments = [];
   let offset = 0;
   for (let trackIndex = 0; trackIndex < tracks.length; trackIndex++) {
     const samples = tracks[trackIndex];
     joined.set(samples, offset);
+    const segStartSec = offset / (sampleRate || 24000);
+    const segDurSec = samples.length / (sampleRate || 24000);
+    const bounds = detectSpeechSampleBounds(samples, sampleRate || 24000);
+    segments.push({
+      text: texts[trackIndex] || '',
+      startSec: Number(segStartSec.toFixed(4)),
+      endSec: Number((segStartSec + segDurSec).toFixed(4)),
+      speechStartSec: Number((segStartSec + bounds.speechStartSec).toFixed(4)),
+      speechEndSec: Number((segStartSec + bounds.speechEndSec).toFixed(4)),
+    });
     offset += samples.length;
     if (trackIndex < tracks.length - 1) offset += gapSamples;
   }
   const output = new WaveFile();
   output.fromScratch(1, sampleRate, '32f', joined);
   output.toBitDepth('16');
-  return appendWavSilence(Buffer.from(output.toBuffer()), silenceMs);
+  return { buffer: appendWavSilence(Buffer.from(output.toBuffer()), silenceMs), segments };
 }
 
 /**
@@ -249,6 +275,7 @@ export async function generateSpeech({
   language = 'en',
   silenceMs = null,
   gapMs = null,
+  segmentTiming = false,
   signal,
 }) {
   if (signal?.aborted) throw Object.assign(new Error('TTS generation cancelled'), { name: 'AbortError' });
@@ -260,17 +287,32 @@ export async function generateSpeech({
   const dir = path.dirname(outputFile);
   await fs.mkdir(dir, { recursive: true });
   const wavFile = outputFile.replace(/\.mp3$/i, '.wav');
+  const segmentsSidecar = `${wavFile}.segments.json`;
 
   // Check TTS Cache (Milestone 12) keyed on normalized spoken text
   const cached = await ttsCache.get({ text: spokenText, voice, speed });
   if (cached.hit && cached.wavPath) {
-    await fs.copyFile(cached.wavPath, wavFile);
-    await fs.copyFile(cached.wavPath, outputFile);
-    console.log(`⚡ Reused cached Kokoro TTS audio (${(cached.size / 1024).toFixed(1)} KB) -> ${outputFile}`);
-    return { filePath: outputFile, wavPath: wavFile, success: true, cached: true };
+    let copiedSegments = false;
+    if (segmentTiming) {
+      const cachedSegPath = `${cached.wavPath}.segments.json`;
+      try {
+        await fs.copyFile(cachedSegPath, segmentsSidecar);
+        copiedSegments = true;
+      } catch {}
+    }
+    if (!segmentTiming || copiedSegments || splitTtsText(spokenText, 180).length <= 1) {
+      await fs.copyFile(cached.wavPath, wavFile);
+      await fs.copyFile(cached.wavPath, outputFile);
+      console.log(`⚡ Reused cached Kokoro TTS audio (${(cached.size / 1024).toFixed(1)} KB) -> ${outputFile}`);
+      return { filePath: outputFile, wavPath: wavFile, success: true, cached: true };
+    }
   }
 
-  const chunks = splitTtsText(spokenText);
+  // When exact sentence-level segment timing is requested (e.g. Hindi or long-form
+  // without Whisper), split into compact sentence groups (~180 chars) so each
+  // segment's WAV timestamps lock subtitles precisely to voice speed.
+  const chunkMaxChars = segmentTiming ? 180 : TTS_CHUNK_CHARS;
+  const chunks = splitTtsText(spokenText, chunkMaxChars);
   if (chunks.length > 1) {
     console.log(`Long-form narration: generating ${chunks.length} bounded TTS chunks...`);
     const chunkFiles = [];
@@ -278,16 +320,25 @@ export async function generateSpeech({
     try {
       for (let index = 0; index < chunks.length; index++) {
         const chunkFile = path.join(dir, `.tts-chunk-${String(index + 1).padStart(4, '0')}.mp3`);
-        const generated = await generateSpeech({ text: chunks[index], outputFile: chunkFile, voice, speed, format, language, silenceMs: 0, signal });
+        const generated = await generateSpeech({
+          text: chunks[index], outputFile: chunkFile, voice, speed, format, language,
+          silenceMs: 0, segmentTiming: false, signal,
+        });
         chunkFiles.push(chunkFile, generated.wavPath);
         chunkWavFiles.push(generated.wavPath);
       }
-      const buffer = await joinWavFiles(chunkWavFiles, effectiveGapMs, effectiveSilenceMs);
+      const { buffer, segments } = await joinWavFiles(chunkWavFiles, effectiveGapMs, effectiveSilenceMs, chunks);
       await fs.writeFile(wavFile, buffer);
       await fs.writeFile(outputFile, buffer);
-      await ttsCache.set({ text: spokenText, voice, speed }, buffer);
+      if (segmentTiming) {
+        await fs.writeFile(segmentsSidecar, JSON.stringify(segments, null, 2));
+      }
+      const cacheEntry = await ttsCache.set({ text: spokenText, voice, speed }, buffer);
+      if (segmentTiming && cacheEntry?.wavPath) {
+        await fs.writeFile(`${cacheEntry.wavPath}.segments.json`, JSON.stringify(segments, null, 2)).catch(() => {});
+      }
       console.log(`Joined ${chunks.length} narration chunks (${(buffer.length / 1024 / 1024).toFixed(1)} MB) -> ${outputFile}`);
-      return { filePath: outputFile, wavPath: wavFile, success: true, cached: false, chunks: chunks.length };
+      return { filePath: outputFile, wavPath: wavFile, segments, segmentsFile: segmentTiming ? segmentsSidecar : null, success: true, cached: false, chunks: chunks.length };
     } finally {
       await Promise.all([...new Set(chunkFiles)].map((file) => fs.rm(file, { force: true }).catch(() => {})));
     }

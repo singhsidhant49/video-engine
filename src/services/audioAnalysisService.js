@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import wavefile from 'wavefile';
 import { env, pipeline } from '@huggingface/transformers';
 import { ffmpeg, probeDuration } from './ffmpeg.js';
-import { tokenizeScript, alignScriptToTranscript, estimateTiming } from './alignmentService.js';
+import { tokenizeScript, alignScriptToTranscript, estimateTiming, estimateTimingFromSegments } from './alignmentService.js';
 
 // base.en is markedly more accurate than tiny.en on word boundaries and numbers.
 const WHISPER_MODEL = process.env.WHISPER_MODEL || 'Xenova/whisper-base.en';
@@ -286,9 +286,22 @@ export async function analyzeNarration(audioPath, scriptText, fps, { signal, lan
       }
     } catch (err) {
       if (err?.name === 'AbortError' || signal?.aborted) throw err;
-      console.warn(`⚠️  Word timing fell back to estimation (${err.message}). Captions and cuts will be approximate.`);
-      words = estimateTiming(scriptWords, durationInSeconds);
-      source = 'estimate';
+      let sidecarSegments = null;
+      try {
+        const rawSidecar = await fs.readFile(`${audioPath}.segments.json`, 'utf8');
+        const parsed = JSON.parse(rawSidecar);
+        if (Array.isArray(parsed) && parsed.length) sidecarSegments = parsed;
+      } catch {}
+
+      if (sidecarSegments) {
+        words = estimateTimingFromSegments(scriptWords, sidecarSegments, durationInSeconds);
+        source = 'segment-timed';
+        console.log(`⏱️  Synced subtitles via ${sidecarSegments.length} measured TTS audio segments (${err.message}).`);
+      } else {
+        console.warn(`⚠️  Word timing fell back to estimation (${err.message}). Captions and cuts will be approximate.`);
+        words = estimateTiming(scriptWords, durationInSeconds);
+        source = 'estimate';
+      }
     }
   }
 

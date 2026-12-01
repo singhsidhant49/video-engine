@@ -606,7 +606,7 @@ export async function expandPlanScript(plan, targetWords, minWords = Math.round(
       },
       {
         role: 'user',
-        content: `Expand this ${currentWords}-word script to between ${minWords} and ${maxWords} words. Keep exactly ${sceneList.length} scenes and the same IDs. Each input scene includes its required targetWords; keep each rewritten scene within 10% of that target. Add definitions, causal explanation, concrete but non-numeric context, examples grounded in the existing meaning, and natural transitions. Do not repeat sentences, pad with generic motivation, or summarize material that the script already stated.${isHindi ? ' Keep all Hindi simple, natural, and grammatically complete in Devanagari script.' : ''} This is corrective attempt ${correctionAttempt + 1}; a response below ${minWords} total words is invalid. Return {"scenes":[{"id":string,"narration":string,"emphasis":string|null}]} only.\n${JSON.stringify(sceneList)}`,
+        content: `Expand this ${currentWords}-word script to between ${minWords} and ${maxWords} words. Keep exactly ${sceneList.length} scenes and the same IDs. Each input scene includes its required targetWords; keep each rewritten scene within 10% of that target. Add definitions, causal explanation, concrete real-world examples grounded in the existing meaning, and natural transitions. NEVER invent generic fictional characters (like "Rahul" / "राहुल" or "Doctor Meera" / "डॉक्टर मीरा"), NEVER write meta-filler ("In this video we will", "इस वीडियो में हम जानेंगे"), and do not repeat sentences.${isHindi ? ' Keep all Hindi simple, natural, and grammatically complete in Devanagari script.' : ''} This is corrective attempt ${correctionAttempt + 1}; a response below ${minWords} total words is invalid. Return {"scenes":[{"id":string,"narration":string,"emphasis":string|null}]} only.\n${JSON.stringify(sceneList)}`,
       },
     ], { temperature: 0.35, retries: 2, timeoutMs: 60000 });
     const { replacements } = validateExpansionCandidate(plan, expanded, minWords, maxWords);
@@ -1495,13 +1495,19 @@ export function validateContentQuality({ scenes = [], claims = [] } = {}) {
     'did you know that', 'let us dive in', 'let\'s explore',
     'इस वीडियो में', 'आज के इस वीडियो में', 'नमस्कार दोस्तों', 'क्या आपने कभी सोचा है',
   ];
-  for (const phrase of genericHookPhrases) {
-    if (hookText.includes(phrase)) {
-      issues.push({
-        type: 'generic_hook',
-        severity: 'warn',
-        message: `Hook contains generic filler opener: "${phrase}". Prefer concrete tension or high-stakes fact.`,
-      });
+  for (let sceneIdx = 0; sceneIdx < scenes.length; sceneIdx++) {
+    const sceneText = String(scenes[sceneIdx]?.narration || scenes[sceneIdx]?.script || '').toLowerCase();
+    for (const phrase of genericHookPhrases) {
+      if (sceneText.includes(phrase)) {
+        issues.push({
+          type: sceneIdx === 0 ? 'generic_hook' : 'generic_filler_narration',
+          severity: 'warn',
+          sceneIndex: sceneIdx,
+          message: sceneIdx === 0
+            ? `Hook contains generic filler opener: "${phrase}". Prefer concrete tension or high-stakes fact.`
+            : `Scene ${sceneIdx + 1} contains banned video meta-filler: "${phrase}".`,
+        });
+      }
     }
   }
   if (hookQuality.score < 55) {

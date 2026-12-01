@@ -304,6 +304,13 @@ export function runTimelineQc(timeline, { plan, narration, assetReport, realizat
       captionsRequired && !allowEstimated ? 'error' : 'warn',
       'deterministic estimated word timing used because speech recognition was unavailable or outside resource limits',
     );
+  } else if (String(narration?.source || '').startsWith('segment-timed')) {
+    add(
+      'alignment',
+      true,
+      'info',
+      `synced subtitles via measured per-sentence TTS audio segments (${narration.source})`,
+    );
   } else if (narration) {
     const requiredMatchRate = captionsRequired ? 0.9 : 0.8;
     add(

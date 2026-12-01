@@ -23,12 +23,12 @@ import { StudioSettingsStore } from '../src/server/studioSettingsStore.js';
 import { generateThumbnailHeroImage } from '../src/services/thumbnailImageService.js';
 import { normalizeSelectedVoice, resolveProductionProfile } from '../src/config/videoBrief.js';
 import { formatKokoroSpeechInput, normalizeTextForTts, splitTtsText } from '../src/services/ttsService.js';
-import { normalizeToken, tokenizeScript } from '../src/services/alignmentService.js';
+import { normalizeToken, tokenizeScript, estimateTimingFromSegments } from '../src/services/alignmentService.js';
 import { resolveWhisperPolicy } from '../src/services/audioAnalysisService.js';
-import { deterministicCompress, narrationCompletenessIssues, normalizePlan } from '../src/services/aiDirectorService.js';
+import { deterministicCompress, narrationCompletenessIssues, normalizePlan, validateContentQuality } from '../src/services/aiDirectorService.js';
 import { conciseThumbnailText, scoreHookQuality } from '../src/services/creativeQuality.js';
 import { classifyMeditationPause } from '../src/audio/meditationPacer.js';
-import { isMeditationNarration } from '../src/audio/narrationProfile.js';
+import { isMeditationNarration, resolveNarrationProfile } from '../src/audio/narrationProfile.js';
 import { buildVideoHashtags } from '../src/services/thumbnailGenerator.js';
 import { brainstormGrowthIdeas } from '../src/services/youtubeGrowthService.js';
 import { chooseTransitions, directSolvedShotTransitions } from '../src/pipeline/timeline.js';
@@ -451,6 +451,26 @@ test('Hindi pipeline support preserves Devanagari scripts, voices, alignment, an
   assert.equal(isMeditationNarration({ topic: 'गहरी नींद के लिए ध्यान' }), true);
   assert.equal(classifyMeditationPause('अब धीरे से गहरी सांस अंदर लें।'), 'BREATH_IN');
   assert.equal(classifyMeditationPause('अपने कंधों को पूरी तरह ढीला छोड़ दें।'), 'BODY_SCAN');
+
+  // Segment-timed alignment locks each sentence's words into its real spoken window without long-form drift
+  const segScript = tokenizeScript('पहला छोटा वाक्य। दूसरा थोड़ा लंबा वाक्य यहाँ आता है।');
+  const segWords = estimateTimingFromSegments(segScript, [
+    { text: 'पहला छोटा वाक्य।', startSec: 0, speechStartSec: 0.1, speechEndSec: 1.4, endSec: 1.5 },
+    { text: 'दूसरा थोड़ा लंबा वाक्य यहाँ आता है।', startSec: 1.62, speechStartSec: 1.7, speechEndSec: 4.9, endSec: 5.0 },
+  ], 5.5);
+  assert.ok(segWords[0].start >= 0.09 && segWords[2].end <= 1.5);
+  assert.ok(segWords[3].start >= 1.69 && segWords.at(-1).end <= 4.95);
+
+  // Hindi landscape profile uses calibrated faster particle word rate & detects filler across later scenes
+  const hiNarrationProfile = resolveNarrationProfile({ contentType: 'psychology', format: 'landscape', language: 'hi' });
+  assert.ok(hiNarrationProfile.speechRateWps >= 2.7);
+  const laterFillerQc = validateContentQuality({
+    scenes: [
+      { id: 's1', narration: 'क्या आप काम टालते हैं क्योंकि अंदर एक डर छुपा होता है?' },
+      { id: 's2', narration: 'इस वीडियो में हम जानेंगे कि यह डर कैसे काम करता है।' },
+    ],
+  });
+  assert.ok(laterFillerQc.issues.some((i) => i.type === 'generic_filler_narration'));
 });
 
 test('transitions keep scene boundaries synchronized and short videos crossfade smoothly across seams', () => {

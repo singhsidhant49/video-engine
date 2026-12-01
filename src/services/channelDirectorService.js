@@ -65,7 +65,7 @@ Opening spoken line (use verbatim in the first 5 seconds${isHindi ? ', keeping e
 Narrative arc: ${idea.narrativeArc}
 Content pillar: ${idea.contentPillar}
 Channel niche: ${channel.niche}
-Target audience: ${channel.targetAudience}
+Target audience: ${isHindi ? 'Hindi-speaking YouTube viewers interested in practical everyday clarity (translate concepts naturally rather than copying English syntax)' : channel.targetAudience}
 Target duration: ${idea.durationSeconds} seconds. Rationale: ${idea.durationRationale}
 Thumbnail promise: ${idea.thumbnailConcept}
 Why this idea: ${idea.whyThisIdea}

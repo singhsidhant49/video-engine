@@ -432,7 +432,7 @@ function synchronizeShotTransition(shot, previous, { type, frames, policy, reaso
 }
 
 /** Direct every visual boundary after assets, focal points, and camera paths exist. */
-export function directSolvedShotTransitions({ clips, scenes = [], fps = 30, mediaSceneSpecs = {}, mediaShotPlans = {}, visualPolicy = null, productionProfile = null }) {
+export function directSolvedShotTransitions({ clips, scenes = [], fps = 30, mediaSceneSpecs = {}, mediaShotPlans = {}, visualPolicy = null, productionProfile = null, style = null, totalFrames = 0 }) {
   const sceneById = new Map(scenes.map((scene) => [scene.id, scene]));
   const entries = clips.flatMap((clip, clipIndex) => (clip.shots || []).map((shot, shotIndex) => ({ clip, clipIndex, shot, shotIndex })));
   const isShorts = visualPolicy?.format === 'shorts';
@@ -450,9 +450,13 @@ export function directSolvedShotTransitions({ clips, scenes = [], fps = 30, medi
   const minimumDissolves = isMeditation
     ? Math.floor(boundaryCount * transitionProfile.min)
     : 0;
-  const maximumDissolves = productionProfile?.contentType
+  const rawMaxDissolves = productionProfile?.contentType
     ? Math.max(minimumDissolves, Math.floor(boundaryCount * transitionProfile.max))
     : Math.max(1, Math.floor(boundaryCount * transitionProfile.max));
+  const perMinuteLimit = !isMeditation && style?.transitions?.perMinute && totalFrames > 0
+    ? Math.ceil(style.transitions.perMinute * Math.max(0.5, totalFrames / fps / 60)) + 1
+    : rawMaxDissolves;
+  const maximumDissolves = Math.max(minimumDissolves, Math.min(rawMaxDissolves, perMinuteLimit));
   let remainingDissolves = maximumDissolves;
   let consecutiveDissolves = 0;
   let previousWasDissolve = false;
@@ -1031,7 +1035,7 @@ export function buildTimeline({ plan, specs, narration, assets, sfx, bgm, videoI
   });
 
   if (visualPolicy.useMediaEditorial) {
-    directSolvedShotTransitions({ clips, scenes: plan.scenes, fps, mediaSceneSpecs, mediaShotPlans, visualPolicy, productionProfile });
+    directSolvedShotTransitions({ clips, scenes: plan.scenes, fps, mediaSceneSpecs, mediaShotPlans, visualPolicy, productionProfile, style, totalFrames });
     stitchRepeatedAssetMotion({ clips, solvedScenes, motionPlans, mediaSceneSpecs, fps });
   }
   const allRealizedShots = clips.flatMap((clip) => clip.shots);

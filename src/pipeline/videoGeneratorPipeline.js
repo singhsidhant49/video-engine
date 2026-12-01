@@ -244,6 +244,7 @@ export async function createFacelessVideo({
     niche,
     contentType: productionProfile.contentType,
     format: format || 'landscape',
+    language: productionProfile.language,
     baseSpeed: config.kokoro.speed,
     meditationSpeed: config.kokoro.meditationSpeed,
   });
@@ -280,13 +281,14 @@ export async function createFacelessVideo({
     // older, incorrect content profile. Preserve actual user choices, but let
     // automatic voice selection follow the freshly resolved profile.
     voice = explicitVoiceRequested
-      ? normalizeSelectedVoice(voice, productionProfile.contentType)
+      ? normalizeSelectedVoice(voice, productionProfile.contentType, { language: productionProfile.language })
       : productionProfile.voice;
     narrationProfile = resolveNarrationProfile({
       topic,
       niche,
       contentType: productionProfile.contentType,
       format: format || 'landscape',
+      language: productionProfile.language,
       baseSpeed: config.kokoro.speed,
       meditationSpeed: config.kokoro.meditationSpeed,
     });
@@ -540,7 +542,9 @@ export async function createFacelessVideo({
             }
           } else {
             const ttsText = (plan.scenes || []).map((s) => s.narration?.trim()).filter(Boolean).join('\n\n') || plan.script;
-            await generateSpeech({ text: ttsText, outputFile: narrationFile, voice, speed: synthesisSpeed, format, language: productionProfile.language, signal });
+            const useSegmentTiming = String(productionProfile.language || 'en').toLowerCase().startsWith('hi')
+              || Number(targetDuration) > Number(process.env.WHISPER_MAX_AUDIO_SECONDS || 90);
+            await generateSpeech({ text: ttsText, outputFile: narrationFile, voice, speed: synthesisSpeed, format, language: productionProfile.language, segmentTiming: useSegmentTiming, signal });
           }
         }
 
@@ -1561,8 +1565,8 @@ export async function createFacelessVideo({
                 title: videoPackage.title || executionPlan.title || topic,
                 topic: executionPlan.topic || topic,
                 niche,
-                styleId: effectiveImageStyle,
-                customStylePrompt: effectiveCustomStylePrompt,
+                styleId: effectiveImageSource === 'ai' ? effectiveImageStyle : 'cinematic_documentary',
+                customStylePrompt: effectiveImageSource === 'ai' ? effectiveCustomStylePrompt : '',
                 runDir,
                 seed: generationAttempt,
                 thumbnailSettings,

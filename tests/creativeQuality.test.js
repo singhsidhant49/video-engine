@@ -160,4 +160,13 @@ test('thumbnail planner creates high-CTR curiosity specs and validation rejects 
   assert.equal(enhanced.thumbnails[0].thumbnailText, "THEY'RE LOSING INTEREST");
   assert.equal(enhanced.thumbnails[0].overlayText, "THEY'RE LOSING INTEREST");
   assert.equal(enhanced.thumbnails[0].primarySubject, 'distracted person turning away');
+
+  // Hindi thumbnail copy stacks clean balanced lines for highlight pop and rejects awkward inverted Hindi phrasing
+  assert.deepEqual(splitThumbnailTextLines('दिमाग रुकता नहीं', { maxLines: 3, maxWords: 5 }), ['दिमाग', 'रुकता नहीं']);
+  assert.deepEqual(splitThumbnailTextLines('आलस नहीं यह डर', { maxLines: 3, maxWords: 5 }), ['आलस', 'नहीं', 'यह डर']);
+  const awkwardHindi = validateThumbnailConcept({
+    thumbnailText: 'डर है असली',
+    visualConcept: 'Expressive man at desk with clock behind him in warm lighting and clean dark negative space',
+  }, { title: 'आप काम क्यों टालते हैं? सच जानिए', language: 'hi' });
+  assert.equal(awkwardHindi.valid, false);
 });

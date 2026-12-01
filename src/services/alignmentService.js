@@ -237,20 +237,71 @@ export function alignScriptToTranscript(scriptWords, transcript, duration) {
   return timed;
 }
 
+/**
+ * Estimate timing directly against measured per-sentence/chunk Kokoro WAV speech bounds
+ * so subtitles never drift out of sync across long Hindi or non-Whisper videos.
+ */
+export function estimateTimingFromSegments(scriptWords, segments = [], duration = 0) {
+  if (!Array.isArray(segments) || !segments.length || !scriptWords.length) {
+    return estimateTiming(scriptWords, duration);
+  }
+
+  // Group scriptWords sequentially into sentences, or match token counts per segment
+  const segTokenCounts = segments.map((seg) => Math.max(1, String(seg?.text || '').trim().split(/\s+/).filter(Boolean).length));
+  const totalSegTokens = segTokenCounts.reduce((sum, n) => sum + n, 0) || 1;
+  const timed = [];
+  let wordCursor = 0;
+
+  for (let sIdx = 0; sIdx < segments.length && wordCursor < scriptWords.length; sIdx++) {
+    const seg = segments[sIdx];
+    const isLastSeg = sIdx === segments.length - 1;
+    const expectedShare = Math.round((segTokenCounts[sIdx] / totalSegTokens) * scriptWords.length);
+    const remainingWords = scriptWords.length - wordCursor;
+    const remainingSegs = segments.length - sIdx - 1;
+    const takeCount = isLastSeg
+      ? remainingWords
+      : Math.max(1, Math.min(remainingWords - remainingSegs, expectedShare || 1));
+
+    const slice = scriptWords.slice(wordCursor, wordCursor + takeCount);
+    wordCursor += slice.length;
+
+    const segStart = Math.max(0, Number(seg.speechStartSec ?? seg.startSec ?? 0));
+    const segEnd = Math.max(segStart + 0.08, Math.min(duration || Number.MAX_SAFE_INTEGER, Number(seg.speechEndSec ?? seg.endSec ?? segStart + 0.5)));
+    const segDuration = Math.max(0.08, segEnd - segStart);
+    const weights = slice.map((w) => Math.max(2, w.text.replace(/[^\p{L}\p{N}]/gu, '').length) + (w.endsSentence ? 4 : w.endsPhrase ? 2 : 1));
+    const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
+
+    let cursor = segStart;
+    for (let k = 0; k < slice.length; k++) {
+      const span = (segDuration * weights[k]) / totalWeight;
+      const start = timed.length ? Math.max(timed.at(-1).end, cursor) : cursor;
+      const end = Math.max(start + 0.04, Math.min(duration || segEnd, cursor + span * 0.88));
+      timed.push({ ...slice[k], start, end, matched: false });
+      cursor += span;
+    }
+  }
+
+  return timed;
+}
+
 /** Estimate timing with no transcript at all (last resort): character-weighted, pauses at punctuation. */
 export function estimateTiming(scriptWords, duration) {
+  const usableDuration = duration > 1.2 ? Math.max(0.5, duration - 0.35) : duration;
   const weights = scriptWords.map((w) => Math.max(2, w.text.replace(/[^\p{L}\p{N}]/gu, '').length) + (w.endsSentence ? 6 : w.endsPhrase ? 3 : 1));
   const total = weights.reduce((s, x) => s + x, 0) || 1;
   let cursor = 0;
   return scriptWords.map((w, i) => {
-    const len = (duration * weights[i]) / total;
-    const out = { ...w, start: cursor, end: cursor + len * 0.8, matched: false };
+    const len = (usableDuration * weights[i]) / total;
+    const out = { ...w, start: cursor, end: cursor + len * 0.82, matched: false };
     cursor += len;
     return out;
   });
 }
 
-const WEAK_ENDINGS = new Set(['a', 'an', 'the', 'of', 'to', 'and', 'in', 'on', 'for', 'with', 'at', 'by', 'or', 'but', 'that', 'is', 'as']);
+const WEAK_ENDINGS = new Set([
+  'a', 'an', 'the', 'of', 'to', 'and', 'in', 'on', 'for', 'with', 'at', 'by', 'or', 'but', 'that', 'is', 'as',
+  'का', 'की', 'के', 'में', 'से', 'को', 'पर', 'और', 'या', 'कि', 'तो',
+]);
 
 /**
  * Group timed words into caption chunks on phrase boundaries.

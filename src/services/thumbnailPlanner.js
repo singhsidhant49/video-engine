@@ -4,7 +4,10 @@ const BANNED_GENERIC_THUMBNAIL_COPY = new Set([
   'why', 'would', 'before after', 'before / after', 'watch this', 'every night',
   'one decision', 'look closer', 'why it matters', 'wrong lesson', 'silence follows',
   'introduction', 'overview', 'explained', 'the truth',
+  'डर है असली', 'काम पहाड़ बना', 'एक कदम काफ़ी',
 ]);
+
+const AWKWARD_HINDI_INVERTED_RE = /^(?:\S+\s+है\s+असली|\S+\s+(?:बना|हुआ)\s*|\S+\s+काफी)$/u;
 
 const TRAILING_DANGLING_THUMBNAIL_WORDS = new Set([
   'the', 'a', 'an', 'of', 'in', 'on', 'at', 'to', 'for', 'with', 'from', 'by',
@@ -126,9 +129,12 @@ export function validateThumbnailConcept(concept = {}, {
     if (cleanText.length > 36) {
       warnings.push({ code: 'thumbnail_text_wide_for_mobile', detail: `"${cleanText}" may shrink too small on mobile thumbnails.` });
     }
-    const lowerText = cleanText.toLowerCase().replace(/[?!.]/g, '').trim();
+    const lowerText = cleanText.toLowerCase().replace(/[?!.।]/g, '').trim();
     if (BANNED_GENERIC_THUMBNAIL_COPY.has(lowerText)) {
       issues.push({ code: 'thumbnail_generic_copy', detail: `Thumbnail copy "${cleanText}" is generic boilerplate.` });
+    }
+    if (/[\u0900-\u097F]/.test(cleanText) && AWKWARD_HINDI_INVERTED_RE.test(lowerText)) {
+      issues.push({ code: 'thumbnail_awkward_hindi_phrasing', detail: `Hindi thumbnail copy "${cleanText}" has awkward or incomplete phrasing; write a crisp complete conversational hook instead.` });
     }
     if (words.length && TRAILING_DANGLING_THUMBNAIL_WORDS.has(words.at(-1).toLowerCase())) {
       issues.push({ code: 'thumbnail_dangling_phrase', detail: `Thumbnail copy "${cleanText}" ends mid-phrase.` });
@@ -268,12 +274,12 @@ function deterministicFallbackConcepts({
       ? baseText0
       : (cleanHookSnippet && cleanHookSnippet.split(/\s+/).length >= 2 && cleanHookSnippet.length <= 28
         ? cleanHookSnippet
-        : 'असली सच जानिए');
+        : 'असली वजह जानिए');
     return [
       {
         hook: hook || title,
         thumbnailText: hookText,
-        visualConcept: `Dramatic expressive close-up reaction showing tension and sudden realization tied directly to ${subjectHint}, vivid amber rim light separating subject sharply from blurred dark slate background`,
+        visualConcept: `Photorealistic dramatic close-up reaction showing tension and sudden realization tied directly to ${subjectHint}, vivid amber rim light separating subject sharply from blurred dark slate background`,
         primarySubject: `expressive central person confronting ${subjectHint}`,
         emotion: emotionalAngle || 'curiosity and realization',
         composition: '16:9 close-up subject on right third looking slightly toward headline zone, clean dark high-contrast negative space on left for bold mobile text',
@@ -282,8 +288,8 @@ function deterministicFallbackConcepts({
       },
       {
         hook: audiencePainDesire || title,
-        thumbnailText: 'यह गलती न करें',
-        visualConcept: `Stark visual contrast around ${subjectHint}: one glowing focal warning object highlighted in crimson light inside an uncluttered moody frame`,
+        thumbnailText: 'यहीं चूक होती है!',
+        visualConcept: `Stark photorealistic visual contrast around ${subjectHint}: one glowing focal warning object highlighted in crimson light inside an uncluttered moody frame`,
         primarySubject: `illuminated focal object showing hidden cost of ${subjectHint}`,
         emotion: 'urgency',
         composition: 'Glowing focal object anchored on left third, deep shadowed negative space on right for readable text',
@@ -292,8 +298,8 @@ function deterministicFallbackConcepts({
       },
       {
         hook: `असली बदलाव कैसे आता है — ${subjectHint}`,
-        thumbnailText: 'असली वजह यही है',
-        visualConcept: `Crisp symbolic real-world moment illustrating the breakthrough behind ${subjectHint}, warm key light, clean blurred depth background`,
+        thumbnailText: 'यही सच्चाई है!',
+        visualConcept: `Crisp photorealistic symbolic real-world moment illustrating the breakthrough behind ${subjectHint}, warm key light, clean blurred depth background`,
         primarySubject: `clear physical detail proving ${subjectHint}`,
         emotion: 'intrigue',
         composition: 'Focal action framed right, clean uncluttered contrast zone left',
@@ -363,7 +369,7 @@ export async function planThumbnailConcepts({
   let planned = null;
   if (llm) {
     const langInstruction = isHindi
-      ? 'Write "hook" and "thumbnailText" in punchy everyday spoken HINDI (Devanagari only, 2-4 strong words, e.g., "आपका दिमाग नहीं रुकता", "वो आपसे दूर हो रहे", "असली वजह यही है"). Keep "visualConcept", "primarySubject", "emotion", and "composition" in concise ENGLISH for image generators.'
+      ? 'Write "hook" and "thumbnailText" in natural everyday spoken HINDI (Devanagari only, 2-4 crisp words with clear meaning and curiosity — NEVER backward literal translationese like "डर है असली" or broken fragments like "काम पहाड़ बना" or "एक कदम काफ़ी"; write strong natural hooks like "आलस नहीं, डर है!", "दिमाग आपको रोकता है", "यहीं फंसते हैं लोग!", "आपकी असली गलती!"). Keep "visualConcept", "primarySubject", "emotion", and "composition" in concise ENGLISH for image generators.'
       : 'Write "hook" and "thumbnailText" in punchy everyday ENGLISH (2-5 strong words, e.g., "YOUR BRAIN WON\'T STOP", "THEY\'RE LOSING INTEREST", "$0 PROFIT SECRET").';
 
     const prompt = `You are a top 0.1% YouTube Thumbnail Creative Director (like MrBeast / Veritasium / Johnny Harris / Ali Abdaal packaging teams).
