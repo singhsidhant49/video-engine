@@ -169,4 +169,32 @@ test('thumbnail planner creates high-CTR curiosity specs and validation rejects 
     visualConcept: 'Expressive man at desk with clock behind him in warm lighting and clean dark negative space',
   }, { title: 'आप काम क्यों टालते हैं? सच जानिए', language: 'hi' });
   assert.equal(awkwardHindi.valid, false);
+
+  // Reject title-repeating stubs like "10 सेकंड" or bare count nouns like "3 गलतियाँ"
+  const repeatingTitle = validateThumbnailConcept({
+    thumbnailText: '10 सेकंड',
+    visualConcept: 'Close up furious face with glowing clock',
+  }, { title: 'इमोशनल कंट्रोल: रिएक्शन से पहले के 10 सेकंड', language: 'hi' });
+  assert.equal(repeatingTitle.valid, false);
+
+  // Non-meditation Shorts never force blank textMode: 'none' even when metadata leaves overlayText empty
+  const nonMeditationShortThumbs = await planThumbnailConcepts({
+    title: 'सोचने का गलत तरीका',
+    topic: 'Cognitive biases',
+    hook: 'आपका दिमाग रोज गलत अंदाजा लगाता है।',
+    language: 'hi',
+    meditation: false,
+    metadata: { thumbnailTextMode: 'none' },
+    llm: null,
+  });
+  assert.equal(nonMeditationShortThumbs[0].textMode, 'overlay');
+  assert.ok(nonMeditationShortThumbs[0].thumbnailText.length >= 4);
+
+  const shortsPrompt = buildThumbnailHeroPrompt({
+    concept: nonMeditationShortThumbs[0],
+    title: 'सोचने का गलत तरीका',
+    topic: 'Cognitive biases',
+    format: 'shorts',
+  });
+  assert.match(shortsPrompt, /9:16 vertical Shorts/i);
 });

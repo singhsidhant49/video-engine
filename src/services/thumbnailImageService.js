@@ -18,6 +18,7 @@ export function buildThumbnailHeroPrompt({
   title = '',
   topic = '',
   niche = '',
+  format = 'landscape',
 } = {}) {
   const visualConcept = String(concept.visualConcept || concept.strategicBrief || concept.mainSubject || title || topic).trim();
   const primarySubject = String(concept.primarySubject || concept.mainSubject || '').trim();
@@ -27,16 +28,21 @@ export function buildThumbnailHeroPrompt({
   const textSide = concept.layout === 'text_right_subject_left' ? 'right' : 'left';
   const subjectSide = textSide === 'left' ? 'right' : 'left';
   const noText = concept.textMode === 'none';
+  const isShorts = format === 'shorts';
 
-  const framing = noText
-    ? 'Full-bleed 16:9 high-CTR YouTube thumbnail centerpiece photography/visual with one dominant vibrant focal subject centered cleanly'
-    : `16:9 YouTube thumbnail framing: position ${primarySubject || 'the dominant focal subject'} sharply in the ${subjectSide} half with crisp bright key lighting and expressive emotion (${emotion}), while keeping clean, soft, low-clutter darker negative space in the ${textSide} half for bold large mobile headline placement`;
+  const framing = isShorts
+    ? (noText
+      ? 'Vertical 9:16 portrait YouTube Shorts cover framing with one dominant vibrant focal subject centered cleanly'
+      : `Vertical 9:16 YouTube Shorts thumbnail composition: position ${primarySubject || 'the dominant focal subject'} crisply in the upper half with bright key lighting and expressive emotion (${emotion}), while keeping clean atmospheric dark negative space across the lower-middle band so bold mobile headline text stands out clearly`)
+    : (noText
+      ? 'Full-bleed 16:9 high-CTR YouTube thumbnail centerpiece photography/visual with one dominant vibrant focal subject centered cleanly'
+      : `16:9 YouTube thumbnail framing: position ${primarySubject || 'the dominant focal subject'} sharply in the ${subjectSide} half with crisp bright key lighting and expressive emotion (${emotion}), while keeping clean, soft, low-clutter darker negative space in the ${textSide} half for bold large mobile headline placement`);
 
   return [
-    `High-CTR clickable 16:9 YouTube thumbnail visual for ${niche ? `a ${niche} channel video` : 'a video'} titled "${title || topic}"`,
+    `High-CTR clickable ${isShorts ? '9:16 vertical Shorts' : '16:9 landscape'} YouTube thumbnail visual for ${niche ? `a ${niche} channel video` : 'a video'} titled "${title || topic}"`,
     `Single clear visual idea${hook ? ` reinforcing "${hook}"` : ''}: ${visualConcept}`,
-    composition || framing,
-    noText ? '' : framing,
+    isShorts ? framing : (composition || framing),
+    noText || isShorts ? '' : framing,
     'Vibrant color separation, bright eye contact or unmistakable hero focal silhouette at 168x94 mobile feed size, crisp rim lighting separating subject from soft bokeh background, cinematic polish — never dark muddy grey, never a multi-panel collage, never a busy screenshot or generic office stock',
     'Pure artwork/photography ONLY — zero baked-in text, zero letters, zero words, zero numbers, zero logos, zero borders',
   ].filter(Boolean).join('. ');
@@ -53,6 +59,7 @@ export async function generateThumbnailHeroImage({
   title = '',
   topic = '',
   niche = '',
+  format = 'landscape',
   styleId = 'cinematic_documentary',
   customStylePrompt = '',
   runDir,
@@ -70,7 +77,8 @@ export async function generateThumbnailHeroImage({
   const fallbackModel = settings.fallbackModel || 'black-forest-labs/flux-schnell';
   const quality = settings.quality || 'medium';
   const cacheDir = config.mediaBankDir ? path.join(config.mediaBankDir, 'ai') : path.join(config.publicDir, 'media-bank', 'ai');
-  const prompt = buildThumbnailHeroPrompt({ concept, title, topic, niche });
+  const resolvedFormat = format === 'shorts' ? 'shorts' : 'landscape';
+  const prompt = buildThumbnailHeroPrompt({ concept, title, topic, niche, format: resolvedFormat });
 
   let generated = null;
   let usedProvider = primaryProvider;
@@ -81,7 +89,7 @@ export async function generateThumbnailHeroImage({
     prompt,
     styleId,
     customStylePrompt,
-    format: 'landscape',
+    format: resolvedFormat,
     seed,
     cacheDir,
     model: primaryProvider === 'ideogram' ? primaryModel : 'p-image-ideogram',
@@ -92,7 +100,7 @@ export async function generateThumbnailHeroImage({
     prompt,
     styleId,
     customStylePrompt,
-    format: 'landscape',
+    format: resolvedFormat,
     seed,
     cacheDir,
     model: modelName,

@@ -185,15 +185,16 @@ function videoCard(video) {
   const channelName = channel?.name || (video.channelId === 'default' ? 'Default profile' : video.channelId || 'Default profile');
   const thumb = state.thumbs.get(video.id);
   const checked = state.selectedVideos.has(video.id);
+  const isShorts = video.format === 'shorts' || video.aspectRatio === '9:16';
   const controls = video.status === 'completed'
-    ? `<button class="primary-action" data-video-action="review" data-id="${video.id}">Review</button><button data-video-action="download" data-id="${video.id}">Download</button><button data-video-action="resync-captions" data-id="${video.id}">Re-sync captions</button><button data-video-action="visual-diagnostics" data-id="${video.id}">Diagnostics</button><button class="danger" data-video-action="delete" data-id="${video.id}">Delete</button>`
+    ? `<button class="primary-action" data-video-action="review" data-id="${video.id}">Review</button><button data-video-action="download" data-id="${video.id}">Download MP4</button><button data-video-action="download-thumbnail" data-id="${video.id}">Download thumbnail</button><button data-video-action="resync-captions" data-id="${video.id}">Re-sync captions</button><button data-video-action="visual-diagnostics" data-id="${video.id}">Diagnostics</button><button class="danger" data-video-action="delete" data-id="${video.id}">Delete</button>`
     : ['failed', 'cancelled'].includes(video.status)
       ? `<button class="primary-action" data-video-action="retry" data-id="${video.id}">Smart retry</button><select data-retry-stage aria-label="Retry from stage"><option value="plan">Script</option><option value="audio">Audio</option><option value="assets">Visual assets</option><option value="timeline">Timeline</option><option value="render">Render</option></select><button data-video-action="retry-stage" data-id="${video.id}">Retry stage</button><button data-video-action="visual-diagnostics" data-id="${video.id}">Diagnostics</button><button class="danger" data-video-action="delete" data-id="${video.id}">Delete</button>`
       : `<button data-video-action="cancel" data-id="${video.id}">Cancel</button>`;
   const posterMessage = video.status !== 'completed' ? escapeHtml(video.error?.message || video.stage || 'QUEUED') : thumb ? '' : 'LOADING THUMBNAIL';
   const queueDetail = video.queuePosition == null ? '' : video.queuePosition === 0 ? ' · Active now' : ` · Queue #${video.queuePosition} · ~${video.estimatedStartMinutes}m`;
   const cost = video.costEstimate ? ` · est. $${Number(video.costEstimate.amount).toFixed(3)}` : '';
-  return `<article class="video-card ${checked ? 'selected' : ''}" data-video-card="${video.id}"><div class="poster" data-poster="${video.id}" ${thumb ? `style="background-image:url('${thumb}')"` : ''}><span class="status ${escapeHtml(video.status)}">${escapeHtml(video.status)}</span><label class="select-box" title="Select video"><input type="checkbox" data-video-select="${video.id}" ${checked ? 'checked' : ''}></label>${posterMessage ? `<strong data-poster-message>${posterMessage}</strong>` : ''}</div><div class="card-body"><div class="badge-row compact"><span class="badge accent">${escapeHtml(channelName)}</span>${video.error?.code ? `<span class="badge red">${escapeHtml(video.error.code)}</span>` : ''}</div><h3>${escapeHtml(title)}</h3><div class="meta">${dateLabel(video.createdAt)}${video.result?.durationSeconds ? ` · ${durationLabel(Math.round(video.result.durationSeconds))}` : ''}${queueDetail}${cost}</div>${video.error ? `<p class="error-text" style="margin-top:8px">Failed at ${escapeHtml(video.error.stage || video.error.resumeFrom || video.stage || 'unknown stage')}: ${escapeHtml(video.error.message)}</p>` : ''}<div class="progress"><span style="width:${Number(video.progress || 0)}%"></span></div><div class="actions">${controls}</div></div></article>`;
+  return `<article class="video-card ${checked ? 'selected' : ''}" data-video-card="${video.id}"><div class="poster ${isShorts ? 'poster-shorts' : ''}" data-poster="${video.id}" ${thumb ? `style="background-image:url('${thumb}')"` : ''}><span class="status ${escapeHtml(video.status)}">${escapeHtml(video.status)}${isShorts ? ' · 9:16' : ''}</span><label class="select-box" title="Select video"><input type="checkbox" data-video-select="${video.id}" ${checked ? 'checked' : ''}></label>${posterMessage ? `<strong data-poster-message>${posterMessage}</strong>` : ''}</div><div class="card-body"><div class="badge-row compact"><span class="badge accent">${escapeHtml(channelName)}</span>${video.error?.code ? `<span class="badge red">${escapeHtml(video.error.code)}</span>` : ''}</div><h3>${escapeHtml(title)}</h3><div class="meta">${dateLabel(video.createdAt)}${video.result?.durationSeconds ? ` · ${durationLabel(Math.round(video.result.durationSeconds))}` : ''}${queueDetail}${cost}</div>${video.error ? `<p class="error-text" style="margin-top:8px">Failed at ${escapeHtml(video.error.stage || video.error.resumeFrom || video.stage || 'unknown stage')}: ${escapeHtml(video.error.message)}</p>` : ''}<div class="progress"><span style="width:${Number(video.progress || 0)}%"></span></div><div class="actions">${controls}</div></div></article>`;
 }
 
 function renderProductionInsights() {
@@ -1064,6 +1065,16 @@ async function videoAction(button) {
       const a = document.createElement('a');
       a.href = `/v1/videos/${id}/download`;
       a.download = `${id}.mp4`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
+    if (action === 'download-thumbnail') {
+      toast('Starting thumbnail download…');
+      const a = document.createElement('a');
+      a.href = `/v1/videos/${id}/thumbnail?download=1`;
+      a.download = `${id}-thumbnail.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();

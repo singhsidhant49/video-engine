@@ -63,6 +63,12 @@ const HINDI_ABBREVIATIONS = [
 ];
 
 const HINDI_LOANWORD_PHONETICS = [
+  [/\bcognitive biases\b/gi, 'दिमाग के भ्रम'],
+  [/\bcognitive bias\b/gi, 'दिमाग का भ्रम'],
+  [/\bconfirmation bias\b/gi, 'कन्फर्मेशन बायस'],
+  [/\bnegativity bias\b/gi, 'नेगेटिविटी बायस'],
+  [/\banchoring bias\b/gi, 'एंकरिंग बायस'],
+  [/\bemotional control\b/gi, 'इमोशनल कंट्रोल'],
   [/\bemotional intelligence\b/gi, 'इमोशनल इंटेलिजेंस'],
   [/\bself[- ]awareness\b/gi, 'सेल्फ अवेयरनेस'],
   [/\bmental health\b/gi, 'मेंटल हेल्थ'],
@@ -94,8 +100,40 @@ const HINDI_LOANWORD_PHONETICS = [
   [/\bcue\b/gi, 'क्यू'],
 ];
 
+const COMPLEX_HINDI_REPLACEMENTS = [
+  [/संज्ञानात्मक\s+पूर्वाग्रहों/gu, 'दिमाग के भ्रम'],
+  [/संज्ञानात्मक\s+पूर्वाग्रह/gu, 'दिमाग का भ्रम'],
+  [/पूर्वाग्रहों/gu, 'पुरानी सोच'],
+  [/पूर्वाग्रह/gu, 'गलत सोच'],
+  [/पैसों\s+की\s+हानि\s+होती/gu, 'पैसे का नुकसान होता'],
+  [/पैसों\s+की\s+हानि/gu, 'पैसे का नुकसान'],
+  [/अमिग्डाला/gu, 'दिमाग का डर वाला हिस्सा'],
+  [/स्वचालित\s+प्रतिक्रिया/gu, 'अपने आप होने वाला रिएक्शन'],
+  [/प्रतिक्रिया\s+देता\s+है/gu, 'तुरंत रिएक्ट करता है'],
+  [/प्रतिक्रिया\s+देते\s+हैं/gu, 'तुरंत रिएक्ट करते हैं'],
+  [/प्रतिक्रिया/gu, 'जवाब'],
+  [/जागरूकता/gu, 'सही समझ'],
+  [/विश्लेषण/gu, 'जांच'],
+  [/निष्कर्ष/gu, 'सीधी बात'],
+  [/सहानुभूति/gu, 'हमदर्दी'],
+  [/दृष्टिकोण/gu, 'नजरिया'],
+];
+
+/**
+ * Converts heavy textbook/Sanskritized Hindi phrases into everyday conversational
+ * Hindi so spoken voiceover and subtitles sound clear and human.
+ */
+export function simplifyComplexHindiProse(text) {
+  let s = String(text || '');
+  if (!/[\u0900-\u097F]/.test(s)) return s;
+  for (const [regex, replacement] of COMPLEX_HINDI_REPLACEMENTS) {
+    s = s.replace(regex, replacement);
+  }
+  return s.replace(/[ \t]+/g, ' ').trim();
+}
+
 function normalizeHindiTextForTts(input) {
-  let s = input;
+  let s = simplifyComplexHindiProse(input);
   for (const [regex, replacement] of HINDI_ABBREVIATIONS) {
     s = s.replace(regex, replacement);
   }

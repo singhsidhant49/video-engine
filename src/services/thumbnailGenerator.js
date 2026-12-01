@@ -59,10 +59,12 @@ export function generateVideoPackage(plan, timeline, options = {}) {
   const hook = plan.scenes?.[0] || {};
   const payoff = [...(plan.scenes || [])].reverse().find((scene) => ['payoff', 'reveal', 'conclusion'].includes(scene.purpose)) || plan.scenes?.at(-1) || {};
   const statistic = plan.scenes?.find((scene) => scene.kind === 'statistic' && scene.data?.value);
+  const format = options.format || plan.format || metadata.format || 'landscape';
   const isHindi = String(plan.language || metadata.language || 'en').toLowerCase().startsWith('hi')
     || /[\u0900-\u097F]/.test(`${title} ${hook.narration || ''}`);
   const heroSubject = hook.entity?.name || hook.focus || hook.visual || metadata.thumbnailConcept || topic;
-  const selectedThumbnailHasNoText = metadata.thumbnailTextMode === 'none';
+  const meditation = Boolean(plan.style === 'meditation' || /meditat|breath|sleep|ध्यान|नींद/i.test(`${plan.niche || ''} ${topic}`));
+  const selectedThumbnailHasNoText = meditation && metadata.thumbnailTextMode === 'none';
   const suppliedOverlayCopy = [metadata.thumbnailOverlayText, ...(metadata.thumbnailCandidates || plan.thumbnailCandidates || [])]
     .map((candidate) => conciseThumbnailText(typeof candidate === 'string' ? candidate : candidate?.overlayText))
     .filter(Boolean);
@@ -223,6 +225,7 @@ export function generateVideoPackage(plan, timeline, options = {}) {
 
   return {
     title,
+    format,
     titleOptions: titleCandidates.slice(0, 5).map((item) => item.value),
     titleScores: titleCandidates.slice(0, 5),
     topic,
@@ -285,8 +288,9 @@ export async function enhanceVideoPackageWithThumbnails({
     ...(call !== undefined ? { call } : {}),
   });
 
-  // Preserve explicit manual/user-edited custom overlayText ONLY if valid (>= 2 meaningful non-generic words)
-  const manualOverride = metadata.thumbnailOverlayText
+  // Only keep explicit manual/user-edited custom overlayText when the user
+  // deliberately edited packaging AND it satisfies strict click/curiosity rules.
+  const manualOverride = metadata.packagingEdited && metadata.thumbnailOverlayText
     ? sanitizeCuratedThumbnailText(metadata.thumbnailOverlayText, { maxWords: 5, language })
     : '';
   const manualOverrideCheck = manualOverride
@@ -322,6 +326,7 @@ export async function enhanceVideoPackageWithThumbnails({
 
   return {
     ...videoPackage,
+    format: videoPackage.format || plan.format || metadata.format || 'landscape',
     thumbnails: merged,
     strategy: {
       ...(videoPackage.strategy || {}),

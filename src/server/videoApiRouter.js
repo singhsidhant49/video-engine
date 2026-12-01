@@ -173,8 +173,13 @@ export function createVideoApiRouter({ service }) {
   });
 
   router.get('/videos/:id/thumbnail', async (req, res, next) => {
-    try { res.sendFile(await service.thumbnail(req.ownerId, req.params.id)); }
-    catch (error) { next(error); }
+    try {
+      const filePath = await service.thumbnail(req.ownerId, req.params.id);
+      if (String(req.query.download || '') === '1') {
+        return res.download(filePath, `${req.params.id}-thumbnail.png`);
+      }
+      return res.sendFile(filePath);
+    } catch (error) { next(error); }
   });
 
   router.get('/videos/:id/manifest', async (req, res, next) => {

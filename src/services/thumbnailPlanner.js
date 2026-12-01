@@ -140,8 +140,16 @@ export function validateThumbnailConcept(concept = {}, {
       issues.push({ code: 'thumbnail_dangling_phrase', detail: `Thumbnail copy "${cleanText}" ends mid-phrase.` });
     }
     const titleLower = String(title || '').trim().toLowerCase();
-    if (titleLower && (lowerText === titleLower.replace(/[?!.]/g, '').trim() || (words.length >= 4 && titleLower.includes(lowerText)))) {
-      warnings.push({ code: 'thumbnail_repeats_title', detail: 'Thumbnail copy repeats too much of the video title instead of complementing it.' });
+    if (titleLower) {
+      const cleanTitleTokens = new Set(String(titleLower).match(/[\p{L}\p{M}\p{N}]+/gu)?.filter((tok) => tok.length > 1) || []);
+      const copyTokens = String(lowerText).match(/[\p{L}\p{M}\p{N}]+/gu)?.filter((tok) => tok.length > 1 && !TRAILING_DANGLING_THUMBNAIL_WORDS.has(tok)) || [];
+      const everyCopyWordInTitle = copyTokens.length > 0 && copyTokens.every((tok) => cleanTitleTokens.has(tok));
+      if (lowerText === titleLower.replace(/[?!.।]/g, '').trim() || everyCopyWordInTitle) {
+        issues.push({ code: 'thumbnail_repeats_title', detail: `Thumbnail copy "${cleanText}" merely repeats words already in the title ("${title}"); write a fresh complementary curiosity hook.` });
+      }
+    }
+    if (/^\d+\s+[\p{L}\p{M}]+$/u.test(lowerText)) {
+      issues.push({ code: 'thumbnail_weak_count_stub', detail: `Bare number-noun label "${cleanText}" lacks emotional tension or viewer stakes.` });
     }
   }
 
@@ -369,7 +377,7 @@ export async function planThumbnailConcepts({
   let planned = null;
   if (llm) {
     const langInstruction = isHindi
-      ? 'Write "hook" and "thumbnailText" in natural everyday spoken HINDI (Devanagari only, 2-4 crisp words with clear meaning and curiosity — NEVER backward literal translationese like "डर है असली" or broken fragments like "काम पहाड़ बना" or "एक कदम काफ़ी"; write strong natural hooks like "आलस नहीं, डर है!", "दिमाग आपको रोकता है", "यहीं फंसते हैं लोग!", "आपकी असली गलती!"). Keep "visualConcept", "primarySubject", "emotion", and "composition" in concise ENGLISH for image generators.'
+      ? 'Write "hook" and "thumbnailText" in natural everyday spoken HINDI (Devanagari only, 2-4 crisp words with clear meaning and curiosity — NEVER copy nouns/numbers straight from the title like "10 सेकंड" or "3 गलतियाँ", NEVER use backward translationese like "डर है असली", and NEVER leave English A-Z letters; write punchy everyday hooks like "आलस नहीं, डर है!", "दिमाग झूठ बोलता है!", "यहीं गलती करते हो!", "ज़िंदगी बर्बाद न हो"). Keep "visualConcept", "primarySubject", "emotion", and "composition" in concise ENGLISH for image generators.'
       : 'Write "hook" and "thumbnailText" in punchy everyday ENGLISH (2-5 strong words, e.g., "YOUR BRAIN WON\'T STOP", "THEY\'RE LOSING INTEREST", "$0 PROFIT SECRET").';
 
     const prompt = `You are a top 0.1% YouTube Thumbnail Creative Director (like MrBeast / Veritasium / Johnny Harris / Ali Abdaal packaging teams).
@@ -412,7 +420,9 @@ Return JSON only:
 
   const rawList = (planned && planned.length ? [...planned, ...fallbacks] : fallbacks).slice(0, 6);
   const accepted = [];
-  const noTextMode = metadata?.thumbnailTextMode === 'none';
+  // Only calm meditation thumbnails should ever intentionally omit overlay text;
+  // regular YouTube videos and Shorts always require strong 2-5 word hook text.
+  const noTextMode = meditation && metadata?.thumbnailTextMode === 'none';
 
   for (let i = 0; i < rawList.length && accepted.length < 3; i++) {
     const candidate = rawList[i] || {};

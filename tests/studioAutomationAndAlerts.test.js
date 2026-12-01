@@ -23,6 +23,7 @@ import { StudioSettingsStore } from '../src/server/studioSettingsStore.js';
 import { generateThumbnailHeroImage } from '../src/services/thumbnailImageService.js';
 import { normalizeSelectedVoice, resolveProductionProfile } from '../src/config/videoBrief.js';
 import { formatKokoroSpeechInput, normalizeTextForTts, splitTtsText } from '../src/services/ttsService.js';
+import { simplifyComplexHindiProse } from '../src/audio/ttsTextNormalizer.js';
 import { normalizeToken, tokenizeScript, estimateTimingFromSegments } from '../src/services/alignmentService.js';
 import { resolveWhisperPolicy } from '../src/services/audioAnalysisService.js';
 import { deterministicCompress, narrationCompletenessIssues, normalizePlan, validateContentQuality } from '../src/services/aiDirectorService.js';
@@ -463,7 +464,16 @@ test('Hindi pipeline support preserves Devanagari scripts, voices, alignment, an
 
   // Hindi landscape profile uses calibrated faster particle word rate & detects filler across later scenes
   const hiNarrationProfile = resolveNarrationProfile({ contentType: 'psychology', format: 'landscape', language: 'hi' });
-  assert.ok(hiNarrationProfile.speechRateWps >= 2.7);
+  assert.ok(hiNarrationProfile.speechRateWps >= 2.55);
+  assert.equal(hiNarrationProfile.speed, 0.94);
+
+  // Everyday Hindi simplification removes academic Sanskritized words cleanly
+  assert.equal(
+    simplifyComplexHindiProse('संज्ञानात्मक पूर्वाग्रह से पैसों की हानि होती है।'),
+    'दिमाग का भ्रम से पैसे का नुकसान होता है।',
+  );
+  assert.match(normalizeTextForTts('cognitive biases और जागरूकता', { language: 'hi' }), /दिमाग के भ्रम और सही समझ/);
+
   const laterFillerQc = validateContentQuality({
     scenes: [
       { id: 's1', narration: 'क्या आप काम टालते हैं क्योंकि अंदर एक डर छुपा होता है?' },

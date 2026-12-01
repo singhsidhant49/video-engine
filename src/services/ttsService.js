@@ -177,21 +177,37 @@ export function splitTtsText(text, maxChars = TTS_CHUNK_CHARS) {
 }
 
 function detectSpeechSampleBounds(samples, sampleRate = 24000, threshold = 0.008) {
-  if (!samples?.length) return { speechStartSec: 0, speechEndSec: 0 };
+  if (!samples?.length) return { speechStartSec: 0, speechEndSec: 0, firstSample: 0, lastSample: 0 };
   let first = 0;
   while (first < samples.length && Math.abs(samples[first]) < threshold) first++;
   let last = samples.length - 1;
   while (last > first && Math.abs(samples[last]) < threshold) last--;
-  const padSamples = Math.round(sampleRate * 0.03);
+  const padSamples = Math.round(sampleRate * 0.015);
   first = Math.max(0, first - padSamples);
   last = Math.min(samples.length - 1, last + padSamples);
   return {
+    firstSample: first,
+    lastSample: last,
     speechStartSec: Number((first / sampleRate).toFixed(4)),
     speechEndSec: Number((Math.max(first + 1, last) / sampleRate).toFixed(4)),
   };
 }
 
-async function joinWavFiles(files, gapMs = 120, silenceMs = 500, texts = []) {
+function trimEdgeSilenceAndFade(samples, sampleRate = 24000) {
+  if (!samples?.length) return samples;
+  const { firstSample, lastSample } = detectSpeechSampleBounds(samples, sampleRate);
+  if (lastSample <= firstSample) return samples;
+  const sliced = new Float32Array(samples.subarray(firstSample, lastSample + 1));
+  const fadeSamples = Math.min(Math.floor(sliced.length / 4), Math.round(sampleRate * 0.006));
+  for (let i = 0; i < fadeSamples; i++) {
+    const gain = 0.5 * (1 - Math.cos((Math.PI * i) / fadeSamples));
+    sliced[i] *= gain;
+    sliced[sliced.length - 1 - i] *= gain;
+  }
+  return sliced;
+}
+
+async function joinWavFiles(files, gapMs = 220, silenceMs = 500, texts = []) {
   const tracks = [];
   let sampleRate = null;
   let totalSamples = 0;
@@ -199,9 +215,12 @@ async function joinWavFiles(files, gapMs = 120, silenceMs = 500, texts = []) {
     const wav = new WaveFile(await fs.readFile(file));
     wav.toBitDepth('32f');
     const decoded = wav.getSamples(false, Float32Array);
-    const samples = Array.isArray(decoded) ? decoded[0] : decoded;
+    const rawSamples = Array.isArray(decoded) ? decoded[0] : decoded;
     if (sampleRate == null) sampleRate = wav.fmt.sampleRate;
     if (wav.fmt.sampleRate !== sampleRate) throw new Error('Kokoro returned inconsistent sample rates across TTS chunks');
+    // Trim Kokoro's variable leading/trailing silence and add a click-free fade
+    // so every chunk join has the exact, clean, consistent breath cadence.
+    const samples = trimEdgeSilenceAndFade(rawSamples, sampleRate);
     tracks.push(samples);
     totalSamples += samples.length;
   }
@@ -280,7 +299,7 @@ export async function generateSpeech({
 }) {
   if (signal?.aborted) throw Object.assign(new Error('TTS generation cancelled'), { name: 'AbortError' });
   const effectiveSilenceMs = silenceMs != null ? silenceMs : (format === 'shorts' ? 220 : 500);
-  const effectiveGapMs = gapMs != null ? gapMs : (format === 'shorts' ? 50 : 120);
+  const effectiveGapMs = gapMs != null ? gapMs : (format === 'shorts' ? 200 : 280);
   const spokenText = normalizeTextForTts(text, { language });
 
   // Ensure target directory exists
@@ -288,6 +307,7 @@ export async function generateSpeech({
   await fs.mkdir(dir, { recursive: true });
   const wavFile = outputFile.replace(/\.mp3$/i, '.wav');
   const segmentsSidecar = `${wavFile}.segments.json`;
+  const chunkMaxChars = segmentTiming ? 360 : TTS_CHUNK_CHARS;
 
   // Check TTS Cache (Milestone 12) keyed on normalized spoken text
   const cached = await ttsCache.get({ text: spokenText, voice, speed });
@@ -300,7 +320,7 @@ export async function generateSpeech({
         copiedSegments = true;
       } catch {}
     }
-    if (!segmentTiming || copiedSegments || splitTtsText(spokenText, 180).length <= 1) {
+    if (!segmentTiming || copiedSegments || splitTtsText(spokenText, chunkMaxChars).length <= 1) {
       await fs.copyFile(cached.wavPath, wavFile);
       await fs.copyFile(cached.wavPath, outputFile);
       console.log(`⚡ Reused cached Kokoro TTS audio (${(cached.size / 1024).toFixed(1)} KB) -> ${outputFile}`);
@@ -308,10 +328,8 @@ export async function generateSpeech({
     }
   }
 
-  // When exact sentence-level segment timing is requested (e.g. Hindi or long-form
-  // without Whisper), split into compact sentence groups (~180 chars) so each
-  // segment's WAV timestamps lock subtitles precisely to voice speed.
-  const chunkMaxChars = segmentTiming ? 180 : TTS_CHUNK_CHARS;
+  // Keep segments large enough (~360 chars = 2-4 coherent sentences) for smooth
+  // human prosody & intonation while locking every group to exact WAV timestamps.
   const chunks = splitTtsText(spokenText, chunkMaxChars);
   if (chunks.length > 1) {
     console.log(`Long-form narration: generating ${chunks.length} bounded TTS chunks...`);

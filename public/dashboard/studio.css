@@ -329,6 +329,11 @@ main {
   background-size: cover;
   background-position: center;
 }
+.poster.poster-shorts {
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+}
 .poster strong { font-size: 10px; letter-spacing: 0.16em; color: var(--text-soft); padding: 0 16px; text-align: center; }
 
 .select-box {

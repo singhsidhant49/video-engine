@@ -3,6 +3,7 @@ import { STYLES, STYLE_IDS, DEFAULT_STYLE, hexToHue } from '../shared/styles.js'
 import { normalizeToken, tokenizeScript } from './alignmentService.js';
 import { calculateDurationBudget, DEFAULT_SPEECH_RATE_WPS } from '../storyboard/durationBudget.js';
 import { getImageStyle } from '../config/imageStyles.js';
+import { simplifyComplexHindiProse } from '../audio/ttsTextNormalizer.js';
 import { scoreHookQuality, selectStrongestHook } from './creativeQuality.js';
 
 const wordBudget = (seconds) => Math.round(Number(seconds || 0) * (DEFAULT_SPEECH_RATE_WPS || 2.60));
@@ -1295,6 +1296,9 @@ export function normalizePlan(raw, { topic = '', niche = '', format = 'shorts', 
     const spokenChapter = spokenChapterMetadata(rawNarration);
     let narration = str(stripSpokenChapterLabel(rawNarration));
     if (!narration || isMetaNarration(narration)) continue;
+    if (effectiveLanguage?.startsWith('hi') || /[\u0900-\u097F]/.test(narration)) {
+      narration = simplifyComplexHindiProse(narration);
+    }
     if (META_NARRATION_RE.test(narration)) {
       narration = narration
         .split(/(?<=[.!?।])\s+/)

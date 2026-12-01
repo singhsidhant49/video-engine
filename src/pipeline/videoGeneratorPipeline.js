@@ -1565,6 +1565,7 @@ export async function createFacelessVideo({
                 title: videoPackage.title || executionPlan.title || topic,
                 topic: executionPlan.topic || topic,
                 niche,
+                format: format || executionPlan.format || 'landscape',
                 styleId: effectiveImageSource === 'ai' ? effectiveImageStyle : 'cinematic_documentary',
                 customStylePrompt: effectiveImageSource === 'ai' ? effectiveCustomStylePrompt : '',
                 runDir,

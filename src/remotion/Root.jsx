@@ -41,7 +41,16 @@ export const RemotionRoot = () => (
       fps={30}
       width={1280}
       height={720}
-      defaultProps={{ packageData: { title: 'Sample Title', thumbnails: [{ overlayText: 'THE HIDDEN COST', mainSubject: 'NVIDIA Chip' }] } }}
+      defaultProps={{ packageData: { title: 'Sample Title', format: 'landscape', thumbnails: [{ overlayText: 'THE HIDDEN COST', mainSubject: 'NVIDIA Chip' }] } }}
+      calculateMetadata={({ props }) => {
+        const isShorts = props?.packageData?.format === 'shorts' || props?.format === 'shorts';
+        return {
+          durationInFrames: 1,
+          fps: 30,
+          width: isShorts ? 1080 : 1280,
+          height: isShorts ? 1920 : 720,
+        };
+      }}
     />
   </>
 );

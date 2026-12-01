@@ -12,6 +12,8 @@ const requestHash = (value) => crypto.createHash('sha256').update(JSON.stringify
 const publicJob = (job) => ({
   id: job.id, status: job.status, stage: job.stage, progress: job.progress,
   channelId: job.request?.profileId || job.pipelineBrief?.channel?.id || 'default',
+  format: job.metadata?.format || (job.request?.output?.aspectRatio === '9:16' ? 'shorts' : 'landscape'),
+  aspectRatio: job.request?.output?.aspectRatio || job.pipelineBrief?.output?.aspectRatio || (job.metadata?.format === 'shorts' ? '9:16' : '16:9'),
   createdAt: job.createdAt, startedAt: job.startedAt, completedAt: job.completedAt,
   error: job.error || undefined, metadata: job.metadata || undefined,
   retryCount: job.retryCount || 0, lastError: job.lastError || undefined,

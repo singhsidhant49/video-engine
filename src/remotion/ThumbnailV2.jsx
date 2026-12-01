@@ -1,5 +1,5 @@
 import React from 'react';
-import { AbsoluteFill, Img, OffthreadVideo, staticFile } from 'remotion';
+import { AbsoluteFill, Img, OffthreadVideo, staticFile, useVideoConfig } from 'remotion';
 import { splitThumbnailTextLines } from '../services/creativeQuality.js';
 
 const sourceFor = (value) => /^(?:data:|https?:|blob:)/.test(String(value || ''))
@@ -7,13 +7,15 @@ const sourceFor = (value) => /^(?:data:|https?:|blob:)/.test(String(value || '')
   : staticFile(String(value || '').replace(/^[/\\]+/, ''));
 
 export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
+  const { width, height } = useVideoConfig();
+  const isVertical = height > width || packageData?.format === 'shorts';
   const concept = packageData?.thumbnails?.[conceptIndex] || {};
   const palette = concept.palette || {};
   const accent = palette.accent || '#FFD43B';
   const highlight = palette.highlight || accent;
   const textColor = palette.text || '#FFFFFF';
   const background = palette.background || '#080C16';
-  const textRight = concept.layout === 'text_right_subject_left';
+  const textRight = !isVertical && concept.layout === 'text_right_subject_left';
   const noText = concept.textMode === 'none';
   const overlayText = String(concept.thumbnailText || concept.overlayText || '').trim().split(/\s+/).slice(0, 5).join(' ');
   const fallbackText = String(concept.primarySubject || concept.mainSubject || packageData?.title || 'STOP MISSING THIS').split(/\s+/).slice(0, 4).join(' ');
@@ -22,9 +24,13 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
   const textLines = noText ? [] : splitThumbnailTextLines(copy, { maxLines: 3, maxWords: 5 });
   const longestLine = Math.max(...textLines.map((line) => line.length), 1);
   const lineCount = textLines.length || 1;
-  const fontSize = hasIndic
-    ? (longestLine > 20 ? 70 : longestLine > 14 ? 86 : lineCount <= 2 ? 104 : 92)
-    : (longestLine > 18 ? 72 : longestLine > 13 ? 88 : longestLine > 9 ? 104 : 118);
+  const fontSize = isVertical
+    ? (hasIndic
+      ? (longestLine > 18 ? 78 : longestLine > 12 ? 96 : lineCount <= 2 ? 116 : 102)
+      : (longestLine > 16 ? 78 : longestLine > 11 ? 98 : 118))
+    : (hasIndic
+      ? (longestLine > 20 ? 70 : longestLine > 14 ? 86 : lineCount <= 2 ? 104 : 92)
+      : (longestLine > 18 ? 72 : longestLine > 13 ? 88 : longestLine > 9 ? 104 : 118));
   const heroImage = concept.heroImage;
   const heroSrc = heroImage ? sourceFor(heroImage) : null;
   const isVideo = typeof heroImage === 'string' && /\.mp4(?:$|\?)/i.test(heroImage);
@@ -50,7 +56,7 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
               width: '100%',
               height: '100%',
               objectFit: 'cover',
-              objectPosition: concept.focalPosition || 'center',
+              objectPosition: concept.focalPosition || (isVertical ? '50% 25%' : 'center'),
               filter: noText ? 'contrast(1.04) saturate(1.06)' : 'contrast(1.08) saturate(1.14) brightness(1.04)',
             }}
           />
@@ -63,37 +69,49 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
               width: '100%',
               height: '100%',
               objectFit: 'cover',
-              objectPosition: concept.focalPosition || 'center',
+              objectPosition: concept.focalPosition || (isVertical ? '50% 25%' : 'center'),
               filter: noText ? 'contrast(1.04) saturate(1.06)' : 'contrast(1.08) saturate(1.14) brightness(1.04)',
             }}
           />
         )
       ) : (
-        <AbsoluteFill style={{ background: `radial-gradient(circle at ${textRight ? '28%' : '72%'} 45%, ${accent}55 0%, ${background} 58%, #03050A 100%)` }} />
+        <AbsoluteFill style={{ background: `radial-gradient(circle at ${isVertical ? '50% 35%' : textRight ? '28% 45%' : '72% 45%'}, ${accent}55 0%, ${background} 58%, #03050A 100%)` }} />
       )}
 
-      {/* Targeted text-side readability scrim that keeps the focal subject bright and separated */}
+      {/* Targeted readability scrim keeping the focal hero crisp and bright */}
       {!noText && (
         <AbsoluteFill
           style={{
-            background: textRight
-              ? 'linear-gradient(90deg, rgba(4,7,14,0) 0%, rgba(4,7,14,0.08) 40%, rgba(4,7,14,0.72) 66%, rgba(4,7,14,0.94) 100%)'
-              : 'linear-gradient(90deg, rgba(4,7,14,0.94) 0%, rgba(4,7,14,0.72) 34%, rgba(4,7,14,0.08) 60%, rgba(4,7,14,0) 100%)',
+            background: isVertical
+              ? 'linear-gradient(180deg, rgba(4,7,14,0) 0%, rgba(4,7,14,0.08) 42%, rgba(4,7,14,0.82) 70%, rgba(4,7,14,0.96) 100%)'
+              : textRight
+                ? 'linear-gradient(90deg, rgba(4,7,14,0) 0%, rgba(4,7,14,0.08) 40%, rgba(4,7,14,0.72) 66%, rgba(4,7,14,0.94) 100%)'
+                : 'linear-gradient(90deg, rgba(4,7,14,0.94) 0%, rgba(4,7,14,0.72) 34%, rgba(4,7,14,0.08) 60%, rgba(4,7,14,0) 100%)',
           }}
         />
       )}
 
-      {/* Subtle accent spotlight behind text zone for visual pop without clutter */}
+      {/* Subtle accent spotlight behind text zone */}
       {!noText && (
         <AbsoluteFill
           style={{
-            background: `radial-gradient(circle at ${textRight ? '78%' : '22%'} 52%, ${accent}1F 0%, transparent 48%)`,
+            background: `radial-gradient(circle at ${isVertical ? '50% 76%' : textRight ? '78% 52%' : '22% 52%'}, ${accent}22 0%, transparent 50%)`,
           }}
         />
       )}
 
       <div
-        style={{
+        style={isVertical ? {
+          position: 'absolute',
+          left: 72,
+          right: 72,
+          bottom: 240,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          textAlign: 'center',
+        } : {
           position: 'absolute',
           top: 56,
           bottom: 56,

@@ -102,11 +102,12 @@ export function resolveNarrationProfile({
   } else if (contentType && CONTENT_TYPE_DEFAULT_SPEEDS[contentType]) {
     id = contentType;
     const mapped = CONTENT_TYPE_DEFAULT_SPEEDS[contentType];
-    speed = typeof mapped === 'function' ? mapped(format) : mapped;
+    const baseTypeSpeed = typeof mapped === 'function' ? mapped(format) : mapped;
+    speed = isHindi ? Math.min(baseTypeSpeed, isShorts ? 0.98 : 0.94) : baseTypeSpeed;
     minimumRepairSpeed = isShorts ? 0.85 : contentType === 'motivational' ? 0.78 : 0.70;
   } else {
     id = 'standard';
-    speed = normalSpeed;
+    speed = isHindi ? Math.min(normalSpeed, isShorts ? 0.98 : 0.94) : normalSpeed;
     minimumRepairSpeed = isShorts ? 0.85 : 0.70;
   }
 
@@ -117,8 +118,8 @@ export function resolveNarrationProfile({
   const speechRateWps = meditation
     ? (isShorts ? Number((2.10 * speed).toFixed(2)) : Number((1.55 * speed).toFixed(2)))
     : isShorts
-      ? Number(((isHindi ? 2.65 : 2.55) * speed).toFixed(2))
-      : Number(((isHindi ? 2.85 : 2.45) * speed).toFixed(2));
+      ? Number(((isHindi ? 2.58 : 2.55) * speed).toFixed(2))
+      : Number(((isHindi ? 2.75 : 2.45) * speed).toFixed(2));
 
   const targetLufs = meditation
     ? -18

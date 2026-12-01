@@ -556,7 +556,8 @@ function heuristicIdeas(channel, count, history, performance) {
   const results = [];
   for (let index = 0; results.length < count && index < count * 8; index++) {
     const rawPillar = channel.contentPillars[(seed[index % seed.length] + index) % channel.contentPillars.length];
-    const pillar = isHindi ? normalizeTextForTts(rawPillar, { language: 'hi' }) : rawPillar;
+    const simplifiedPillar = isHindi ? normalizeTextForTts(rawPillar, { language: 'hi' }) : rawPillar;
+    const pillar = isHindi && /^[A-Za-z0-9\s-]+$/.test(simplifiedPillar) ? 'दिमाग की सोच' : simplifiedPillar;
     const formula = GENERAL_HOOK_FORMULAS[(seed[(index + 7) % seed.length] + index) % GENERAL_HOOK_FORMULAS.length];
     const patterns = isHindi ? [
       `${pillar} का वह सच जो कोई नहीं बताता`,
@@ -766,8 +767,10 @@ MEDITATION CHANNEL RULES:
 ` : '';
     const hindiRules = isHindiChannel ? `
 HINDI CHANNEL LANGUAGE RULES:
-- Write title, titleCandidates[].text, spokenHook, narrativeArc, primaryKeyword, whyThisIdea, and thumbnailCandidates[].overlayText (1-3 punchy Hindi words) in simple everyday conversational Hindi (आम बोलचाल की आसान हिंदी, Devanagari script only).
-- NEVER use heavy Sanskritized bookish words or leave English A-Z letters inside Hindi title or spokenHook; write common loanwords phonetically in Devanagari (e.g. मोटिवेशन, इमोशनल इंटेलिजेंस, फोकस, हैबिट्स).
+- Write title, titleCandidates[].text, spokenHook, narrativeArc, primaryKeyword, whyThisIdea, and thumbnailCandidates[].overlayText (2-4 punchy natural Hindi words) in simple everyday conversational Hindi (आम बोलचाल की आसान हिंदी, Devanagari script only).
+- NEVER leave English A-Z words in a Hindi title or primaryKeyword (e.g., NEVER write "cognitive biases की..." or "emotional control"—write everything cleanly in Devanagari like "दिमाग के ये भ्रम..." or "इमोशनल कंट्रोल").
+- NEVER use heavy Sanskritized bookish words ("संज्ञानात्मक पूर्वाग्रह", "पूर्वाग्रह", "जागरूकता", "निष्कर्ष", "हानि"); use everyday words ("दिमाग का भ्रम", "पुरानी सोच", "समझ", "नुकसान").
+- NEVER put an empty overlayText ("") on non-meditation Hindi thumbnails; always write 2-4 curiosity words that complement the title without repeating words already in the title.
 - Keep thumbnailConcept and thumbnailCandidates[].concept in concise ENGLISH visual scene descriptions (subjects, objects, facial emotion, lighting) so image generation models render accurate scenes.
 ` : '';
     const prompt = `Create ${bounded} distinct YouTube video ideas as a JSON array using the Claude-YouTube ideation framework.
