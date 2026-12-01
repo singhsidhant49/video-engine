@@ -307,7 +307,7 @@ export async function generateSpeech({
   await fs.mkdir(dir, { recursive: true });
   const wavFile = outputFile.replace(/\.mp3$/i, '.wav');
   const segmentsSidecar = `${wavFile}.segments.json`;
-  const chunkMaxChars = segmentTiming ? 360 : TTS_CHUNK_CHARS;
+  const chunkMaxChars = segmentTiming ? 240 : TTS_CHUNK_CHARS;
 
   // Check TTS Cache (Milestone 12) keyed on normalized spoken text
   const cached = await ttsCache.get({ text: spokenText, voice, speed });

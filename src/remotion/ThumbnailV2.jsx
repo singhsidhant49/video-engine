@@ -24,13 +24,16 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
   const textLines = noText ? [] : splitThumbnailTextLines(copy, { maxLines: 3, maxWords: 5 });
   const longestLine = Math.max(...textLines.map((line) => line.length), 1);
   const lineCount = textLines.length || 1;
-  const fontSize = isVertical
+  const maxTextWidth = isVertical ? Math.round(width * 0.86) : Math.round((width * 0.58) - 64);
+  const baseFontSize = isVertical
     ? (hasIndic
       ? (longestLine > 18 ? 78 : longestLine > 12 ? 96 : lineCount <= 2 ? 116 : 102)
       : (longestLine > 16 ? 78 : longestLine > 11 ? 98 : 118))
     : (hasIndic
       ? (longestLine > 20 ? 70 : longestLine > 14 ? 86 : lineCount <= 2 ? 104 : 92)
       : (longestLine > 18 ? 72 : longestLine > 13 ? 88 : longestLine > 9 ? 104 : 118));
+  const widthCapSize = Math.floor(maxTextWidth / (Math.max(longestLine, 4) * (hasIndic ? 0.56 : 0.62)));
+  const fontSize = Math.max(46, Math.min(baseFontSize, widthCapSize));
   const heroImage = concept.heroImage;
   const heroSrc = heroImage ? sourceFor(heroImage) : null;
   const isVideo = typeof heroImage === 'string' && /\.mp4(?:$|\?)/i.test(heroImage);
