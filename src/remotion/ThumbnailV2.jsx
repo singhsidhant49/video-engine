@@ -17,11 +17,11 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
   const background = palette.background || '#080C16';
   const textRight = !isVertical && concept.layout === 'text_right_subject_left';
   const noText = concept.textMode === 'none';
-  const overlayText = String(concept.thumbnailText || concept.overlayText || '').trim().split(/\s+/).slice(0, 5).join(' ');
+  const overlayText = String(concept.thumbnailText || concept.overlayText || '').trim();
   const fallbackText = String(concept.primarySubject || concept.mainSubject || packageData?.title || 'STOP MISSING THIS').split(/\s+/).slice(0, 4).join(' ');
   const copy = overlayText || fallbackText;
   const hasIndic = /[\u0900-\u0D7F]/.test(copy);
-  const textLines = noText ? [] : splitThumbnailTextLines(copy, { maxLines: 3, maxWords: 5 });
+  const textLines = noText ? [] : splitThumbnailTextLines(copy, { maxLines: 3, maxWords: 7 });
   const longestLine = Math.max(...textLines.map((line) => line.length), 1);
   const lineCount = textLines.length || 1;
   const maxTextWidth = isVertical ? Math.round(width * 0.86) : Math.round((width * 0.58) - 64);

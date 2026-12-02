@@ -267,4 +267,26 @@ test('thumbnail planner creates high-CTR curiosity specs and validation rejects 
   assert.equal(plannerCalls, 2);
   assert.equal(plannedWithClicheFiltered[0].thumbnailText, 'रात का भारीपन');
   assert.notEqual(plannedWithClicheFiltered[0].thumbnailText, 'दिमाग झूठ बोलता है!');
+
+  // Reject incomplete/truncated Hindi and English phrases instead of silently dropping final verbs
+  const truncatedHindi = validateThumbnailConcept({
+    thumbnailText: 'रुकिए अभी कुछ होने वाला',
+    visualConcept: 'Close-up tense face with clenched jaw and dramatic warm rim light, dark negative space',
+  }, { title: 'गुस्से से पहले के 10 सेकंड', language: 'hi' });
+  assert.equal(truncatedHindi.valid, false);
+  assert.ok(truncatedHindi.issues.some((i) => i.code === 'thumbnail_dangling_phrase' || i.code === 'thumbnail_generic_copy'));
+
+  const sixWordHindi = validateThumbnailConcept({
+    thumbnailText: 'मुँह खुलने से पहले रुक जाइए',
+    visualConcept: 'Person raising hand near lips in moody rim light, dark background left',
+  }, { title: 'गुस्से से पहले के 10 सेकंड', language: 'hi' });
+  assert.equal(sixWordHindi.valid, false);
+  assert.ok(sixWordHindi.issues.some((i) => i.code === 'thumbnail_text_too_long'));
+
+  const truncatedEnglish = validateThumbnailConcept({
+    thumbnailText: 'BEFORE YOU START GOING TO',
+    visualConcept: 'Expressive founder staring at warning red monitor in dark room',
+  }, { title: 'Why Startups Fail Early', language: 'en' });
+  assert.equal(truncatedEnglish.valid, false);
+  assert.ok(truncatedEnglish.issues.some((i) => i.code === 'thumbnail_dangling_phrase'));
 });

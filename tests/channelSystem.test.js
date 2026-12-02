@@ -681,3 +681,41 @@ test('YouTube publishIdea preserves Hindi hashtags, tags Shorts, compresses >2MB
   assert.match(out.thumbnailWarning || '', /403/);
   assert.match(storedIdea.error || '', /403/);
 });
+
+test('automatic channel scheduler avoids double-brainstorming in one tick when replenishing empty backlog', async () => {
+  const due = channel({ automation: { enabled: true, approvalMode: 'automatic', scheduleCron: '0 9 * * *', timezone: 'UTC', autoReplenishIdeas: true } });
+  let ideasInStore = [];
+  let brainstormCalls = 0;
+  let producedId = null;
+  const store = {
+    listAllChannels: async () => [{ ownerId: 'acct-a', channel: due }],
+    listIdeas: async () => ideasInStore,
+    putChannel: async (_o, value) => { Object.assign(due, value); },
+    putIdea: async (_o, idea) => {
+      const idx = ideasInStore.findIndex((i) => i.id === idea.id);
+      if (idx >= 0) ideasInStore[idx] = idea;
+      else ideasInStore.push(idea);
+    },
+  };
+  const director = {
+    brainstorm: async (_o, _c, { count = 3, autoApprove = false } = {}) => {
+      brainstormCalls += 1;
+      const status = autoApprove ? 'approved' : 'draft';
+      const batch = Array.from({ length: count }, (_, i) => ({
+        id: `idea-auto-${brainstormCalls}-${i}`,
+        channelId: due.id,
+        title: `Unique Physics Idea ${brainstormCalls}-${i}`,
+        compositeScore: 35 - i,
+        status,
+        publishAt: null,
+      }));
+      ideasInStore.push(...batch);
+      return batch;
+    },
+    produce: async (_o, _c, ideaId) => { producedId = ideaId; },
+  };
+  const scheduler = new ChannelScheduler({ store, director, videoService: {} });
+  await scheduler.tick(new Date('2026-11-05T09:00:00.000Z'));
+  assert.equal(brainstormCalls, 1, 'should create 3 approved ideas once and keep 2 left in backlog without second brainstorm');
+  assert.equal(producedId, 'idea-auto-1-0');
+});

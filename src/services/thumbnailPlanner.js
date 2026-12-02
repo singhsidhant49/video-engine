@@ -9,6 +9,7 @@ const BANNED_GENERIC_THUMBNAIL_COPY = new Set([
   'दिमाग झूठ बोलता है', 'आलस नहीं डर है', 'यहीं गलती करते हो', 'यहीं फंसते हो', 'यहीं फँसते हो',
   'यहीं फंस जाते हो', 'यहीं फँस जाते हो', 'ज़िंदगी बर्बाद न हो', 'जिंदगी बर्बाद न हो',
   'यहीं चूक होती है', 'यही सच्चाई है', 'असली वजह जानिए', 'असली सच जानिए', 'यह गलती न करें',
+  'रुकिए अभी कुछ होने वाला', 'अभी कुछ होने वाला है', 'कुछ होने वाला है', 'रुकिए अभी कुछ होने वाला है',
 ]);
 
 const AWKWARD_HINDI_INVERTED_RE = /^(?:\S+\s+है\s+असली|\S+\s+(?:बना|हुआ)\s*|\S+\s+काफी)$/u;
@@ -16,7 +17,13 @@ const AWKWARD_HINDI_INVERTED_RE = /^(?:\S+\s+है\s+असली|\S+\s+(?:ब�
 const TRAILING_DANGLING_THUMBNAIL_WORDS = new Set([
   'the', 'a', 'an', 'of', 'in', 'on', 'at', 'to', 'for', 'with', 'from', 'by',
   'every', 'this', 'that', 'these', 'those', 'and', 'or', 'but', 'is', 'are', 'was',
-  'का', 'की', 'के', 'में', 'से', 'को', 'पर', 'और', 'या', 'लेकिन',
+  'about', 'going', 'want', 'trying', 'before', 'after', 'until', 'unless', 'while',
+  'because', 'without', 'during', 'would', 'could', 'should', 'might', 'must',
+  "don't", "won't", "can't", "they're", "you're",
+  'का', 'की', 'के', 'में', 'से', 'को', 'पर', 'ने', 'तक', 'और', 'या', 'लेकिन',
+  'वाला', 'वाली', 'वाले', 'होने', 'करने', 'जाने', 'देने', 'लेने',
+  'रुक', 'बोल', 'बन', 'लग', 'सक', 'सकता', 'सकते', 'सकती', 'चाहिए',
+  'करते', 'होते', 'जाते', 'करता', 'होता', 'करना', 'होना', 'जाना',
 ]);
 
 const CLUTTER_VISUAL_RE = /\b(?:collage|split[- ]?screen grid|multiple charts|dashboard ui|tiny text|walls of text|stock office meeting|handshake|lightbulb icon|puzzle pieces|watermark|text overlay inside image)\b/i;
@@ -74,6 +81,18 @@ const cleanWords = (value) => String(value || '')
   .filter(Boolean);
 
 /**
+ * Normalizes thumbnail copy without truncating words, so oversized or incomplete
+ * phrases are caught by validation instead of silently chopping off verbs.
+ */
+export function normalizeCuratedThumbnailText(value, { language = 'en' } = {}) {
+  const isHindi = String(language || 'en').toLowerCase().startsWith('hi') || /[\u0900-\u097F]/.test(String(value || ''));
+  const tokens = cleanWords(value).map((token) => token.replace(/^[,.'"-]+|[,.:"-]+$/g, '')).filter(Boolean);
+  if (!tokens.length) return '';
+  const joined = tokens.join(' ').trim();
+  return isHindi ? joined : joined.toLocaleUpperCase('en-US');
+}
+
+/**
  * Normalizes human-written or LLM-written 2–5 word YouTube thumbnail copy WITHOUT
  * stripping meaningful pronouns/negations ("YOUR", "THEY'RE", "DON'T", "WON'T", "नहीं").
  */
@@ -116,22 +135,23 @@ export function validateThumbnailConcept(concept = {}, {
   const rawText = String(concept.thumbnailText || concept.overlayText || '').trim();
   const cleanText = textMode === 'none'
     ? ''
-    : sanitizeCuratedThumbnailText(rawText, { maxWords: 5, maxCharacters: 34, language });
+    : normalizeCuratedThumbnailText(rawText, { language });
   const words = cleanText ? cleanText.split(/\s+/).filter(Boolean) : [];
   const visualConcept = String(concept.visualConcept || concept.strategicBrief || concept.compositionTip || '').trim();
   const primarySubject = String(concept.primarySubject || concept.mainSubject || '').trim();
   const emotion = String(concept.emotion || '').trim();
   const composition = String(concept.composition || '').trim();
+  const isHindi = String(language || 'en').toLowerCase().startsWith('hi') || /[\u0900-\u097F]/.test(`${title} ${hook}`);
 
   if (textMode !== 'none') {
     if (words.length < 2) {
       issues.push({ code: 'thumbnail_text_too_short', detail: `Thumbnail copy "${cleanText || rawText}" must be 2-5 meaningful words.` });
     }
-    if (words.length > 5) {
-      issues.push({ code: 'thumbnail_text_too_long', detail: `Thumbnail copy "${cleanText}" exceeds 5 words (${words.length}).` });
+    if (words.length > 5 || cleanText.length > 36) {
+      issues.push({ code: 'thumbnail_text_too_long', detail: `Thumbnail copy "${cleanText}" is too long (${words.length} words, ${cleanText.length} chars); rewrite as a complete 2-4 word phrase (<=5 words, <=34 chars).` });
     }
-    if (cleanText.length > 36) {
-      warnings.push({ code: 'thumbnail_text_wide_for_mobile', detail: `"${cleanText}" may shrink too small on mobile thumbnails.` });
+    if (isHindi && /[A-Za-z]{2,}/.test(cleanText)) {
+      issues.push({ code: 'thumbnail_hindi_mixed_english', detail: `Hindi thumbnail copy "${cleanText}" contains English letters; use clean Devanagari script only.` });
     }
     const lowerText = cleanText.toLowerCase().replace(/[,?!.।]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (BANNED_GENERIC_THUMBNAIL_COPY.has(lowerText)) {
@@ -140,8 +160,9 @@ export function validateThumbnailConcept(concept = {}, {
     if (/[\u0900-\u097F]/.test(cleanText) && AWKWARD_HINDI_INVERTED_RE.test(lowerText)) {
       issues.push({ code: 'thumbnail_awkward_hindi_phrasing', detail: `Hindi thumbnail copy "${cleanText}" has awkward or incomplete phrasing; write a crisp complete conversational hook instead.` });
     }
-    if (words.length && TRAILING_DANGLING_THUMBNAIL_WORDS.has(words.at(-1).toLowerCase())) {
-      issues.push({ code: 'thumbnail_dangling_phrase', detail: `Thumbnail copy "${cleanText}" ends mid-phrase.` });
+    const lastWord = words.length ? words.at(-1).toLowerCase().replace(/[,?!.।]+$/g, '') : '';
+    if (lastWord && TRAILING_DANGLING_THUMBNAIL_WORDS.has(lastWord)) {
+      issues.push({ code: 'thumbnail_dangling_phrase', detail: `Thumbnail copy "${cleanText}" ends mid-phrase ("${words.at(-1)}"); write a complete grammatically finished 2-4 word phrase.` });
     }
     const titleLower = String(title || '').trim().toLowerCase();
     if (titleLower) {
@@ -283,17 +304,20 @@ function deterministicFallbackConcepts({
   if (isHindi) {
     const normalizeLower = (value) => String(value || '').toLowerCase().replace(/[,?!.।]+/g, ' ').replace(/\s+/g, ' ').trim();
     const usableHindiCue = (raw) => {
-      const candidate = sanitizeCuratedThumbnailText(raw, { maxWords: 4, maxCharacters: 30, language: 'hi' });
+      const candidate = normalizeCuratedThumbnailText(raw, { language: 'hi' });
       const words = candidate.split(/\s+/).filter(Boolean);
       const lower = normalizeLower(candidate);
-      if (words.length < 2 || candidate.length > 30 || BANNED_GENERIC_THUMBNAIL_COPY.has(lower)) return '';
-      if (/^[A-Za-z0-9\s?!.,'-]+$/.test(candidate)) return '';
+      const lastWord = words.at(-1)?.toLowerCase().replace(/[,?!.।]+$/g, '') || '';
+      if (words.length < 2 || words.length > 4 || candidate.length > 30 || BANNED_GENERIC_THUMBNAIL_COPY.has(lower)) return '';
+      if (TRAILING_DANGLING_THUMBNAIL_WORDS.has(lastWord)) return '';
+      if (/[A-Za-z]{2,}/.test(candidate)) return '';
       return candidate;
     };
+    const safeBase0 = usableHindiCue(existing[0]?.overlayText);
     const hookClauses = String(hook || '').split(/[।?!.,]+/).map((s) => s.trim()).filter(Boolean);
     const painClauses = String(audiencePainDesire || '').split(/[;।?!.,]+/).map((s) => s.trim()).filter(Boolean);
     const candidatePool = [
-      !isWeakExisting ? baseText0 : '',
+      safeBase0,
       usableHindiCue(existing[1]?.overlayText),
       usableHindiCue(existing[2]?.overlayText),
       usableHindiCue(hookClauses[0]),
@@ -348,7 +372,7 @@ function deterministicFallbackConcepts({
   return [
     {
       hook: hook || title,
-      thumbnailText: !isWeakExisting ? baseText0 : 'STOP MISSING THIS',
+      thumbnailText: !isWeakExisting ? baseText0 : 'WHAT REALLY HAPPENS',
       visualConcept: `Intense expressive close-up reaction directly illustrating ${subjectHint}, crisp studio key light + electric amber rim glow separating subject from deep clean bokeh background`,
       primarySubject: `expressive human subject reacting to ${subjectHint}`,
       emotion: emotionalAngle || 'curiosity',
@@ -368,7 +392,7 @@ function deterministicFallbackConcepts({
     },
     {
       hook: `What changes the outcome for ${subjectHint}`,
-      thumbnailText: 'NOBODY SEES THIS',
+      thumbnailText: 'IT CHANGES EVERYTHING',
       visualConcept: `Clear visual contrast moment depicting the hidden turning point behind ${subjectHint}, bold depth separation, vibrant highlight`,
       primarySubject: `sharp central focal detail for ${subjectHint}`,
       emotion: 'surprise',
@@ -419,7 +443,7 @@ export async function planThumbnailConcepts({
         hook: String(candidate.hook || hook || title).trim().slice(0, 200),
         thumbnailText: textMode === 'none'
           ? ''
-          : sanitizeCuratedThumbnailText(candidate.thumbnailText, { maxWords: 5, maxCharacters: 34, language }),
+          : normalizeCuratedThumbnailText(candidate.thumbnailText, { language }),
         visualConcept: String(candidate.visualConcept || fallbacks[out.length]?.visualConcept || '').trim().slice(0, 500),
         primarySubject: String(candidate.primarySubject || fallbacks[out.length]?.primarySubject || '').trim().slice(0, 200),
         emotion: String(candidate.emotion || emotionalAngle || 'curiosity').trim().slice(0, 80),
@@ -441,8 +465,8 @@ export async function planThumbnailConcepts({
   let aiAccepted = [];
   if (llm) {
     const langInstruction = isHindi
-      ? 'Write "hook" and "thumbnailText" in fresh, natural everyday spoken HINDI (Devanagari only, 2-4 crisp curiosity words tailored specifically to THIS exact video topic and emotional conflict — NEVER reuse generic psychology stock slogans across videos, NEVER copy nouns/numbers straight from the title like "10 सेकंड" or "3 गलतियाँ", NEVER use backward translationese like "डर है असली", and NEVER leave English A-Z letters). Make each of the 3 thumbnailText options unmistakably about this specific subject rather than interchangeable clichés. Keep "visualConcept", "primarySubject", "emotion", and "composition" in concise ENGLISH for image generators.'
-      : 'Write "hook" and "thumbnailText" in punchy everyday ENGLISH (2-5 strong topic-specific words, e.g., "YOUR BRAIN WON\'T STOP", "THEY\'RE LOSING INTEREST", "$0 PROFIT SECRET"). Never reuse generic boilerplate across different videos.';
+      ? 'Write "hook" and "thumbnailText" in fresh, natural everyday spoken HINDI (Devanagari script only, ZERO English A-Z letters). Count words strictly: write a COMPLETE, grammatically finished 2 to 4 word phrase (NEVER exceed 4 words / 30 chars, NEVER drop the final verb like "है" or "रुकें", and NEVER end mid-clause on "वाला", "होने", "करने", or "रुक"). Every thumbnailText MUST be clearly about THIS video\'s exact subject—never reuse generic slogans or vague suspense lines across videos. Keep "visualConcept", "primarySubject", "emotion", and "composition" in concise ENGLISH for image generators.'
+      : 'Write "hook" and "thumbnailText" in punchy everyday ENGLISH using a COMPLETE 2 to 4 word phrase (max 5 short words, <= 32 chars, never an incomplete trailing clause like "BEFORE YOU" or "GOING TO", e.g., "YOUR BRAIN WON\'T STOP", "THEY\'RE LOSING INTEREST", "$0 PROFIT SECRET"). Never reuse generic boilerplate across different videos.';
 
     prompt = `You are a top 0.1% YouTube Thumbnail Creative Director (like MrBeast / Veritasium / Johnny Harris / Ali Abdaal packaging teams).
 Design 3 distinct high-CTR 16:9 YouTube thumbnail concepts for this video:
@@ -510,7 +534,7 @@ Return JSON only:
     const layout = fb.layout === 'text_right_subject_left' ? 'text_right_subject_left' : (accepted.length === 1 ? 'text_right_subject_left' : 'text_left_subject_right');
     const cleaned = {
       ...fb,
-      thumbnailText: textMode === 'none' ? '' : sanitizeCuratedThumbnailText(fb.thumbnailText, { maxWords: 5, maxCharacters: 34, language }),
+      thumbnailText: textMode === 'none' ? '' : normalizeCuratedThumbnailText(fb.thumbnailText, { language }),
       layout,
       textMode,
       palette: fb.palette || { background: '#080C16', text: '#FFFFFF', accent: '#FFD43B', highlight: '#FF4D4D' },
@@ -525,7 +549,7 @@ Return JSON only:
     const textMode = (noTextMode && accepted.length === 0) ? 'none' : 'overlay';
     const entry = {
       ...fb,
-      thumbnailText: textMode === 'none' ? '' : sanitizeCuratedThumbnailText(fb.thumbnailText, { maxWords: 5, language }),
+      thumbnailText: textMode === 'none' ? '' : normalizeCuratedThumbnailText(fb.thumbnailText, { language }),
       textMode,
     };
     entry.validation = validateThumbnailConcept(entry, { title, topic, hook, language, existingConcepts: accepted });

@@ -171,11 +171,15 @@ export class ChannelScheduler {
               await this.store.putIdea(ownerId, approved); ideas = [approved];
             }
           }
-          if (!ideas.length) ideas = rankGrowthIdeas(await this.director.brainstorm(ownerId, channel.id, { count: 3, autoApprove: true }));
+          let freshIdeas = [];
+          if (!ideas.length) {
+            freshIdeas = rankGrowthIdeas(await this.director.brainstorm(ownerId, channel.id, { count: 3, autoApprove: true }));
+            ideas = freshIdeas;
+          }
           if (!ideas[0]) throw new Error('No eligible idea was available for this schedule');
           let targetIdea = ideas[0];
           if (automation.autoScheduleCalendar !== false && !targetIdea.publishAt && typeof this.store.putIdea === 'function') {
-            const occupiedIsoDates = backlog
+            const occupiedIsoDates = [...backlog, ...freshIdeas]
               .filter((item) => item.id !== targetIdea.id && item.publishAt && item.status !== 'rejected')
               .map((item) => item.publishAt);
             const publishAt = findNextPublishSlot({
@@ -190,7 +194,8 @@ export class ChannelScheduler {
           }
           await this.director.produce(ownerId, channel.id, targetIdea.id);
           if (automation.autoReplenishIdeas !== false && typeof this.director.brainstorm === 'function') {
-            const remainingBacklog = backlog.filter((item) => item.id !== targetIdea.id && ['draft', 'approved'].includes(item.status)).length;
+            const allKnown = new Map([...backlog, ...freshIdeas].map((item) => [item.id, item]));
+            const remainingBacklog = [...allKnown.values()].filter((item) => item.id !== targetIdea.id && ['draft', 'approved'].includes(item.status)).length;
             if (remainingBacklog < 2) {
               await this.director.brainstorm(ownerId, channel.id, { count: 3, autoApprove: true }).catch(() => {});
             }
