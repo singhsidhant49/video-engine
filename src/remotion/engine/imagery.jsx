@@ -106,7 +106,9 @@ export function CameraVideo({ shot, filter, box }) {
 }
 
 export function ShotMedia({ shot, filter, box }) {
-  const isVideo = shot.type === 'video' || (typeof shot.src === 'string' && shot.src.endsWith('.mp4'));
+  const isVideo = shot.type === 'video'
+    || shot.asset?.type === 'video'
+    || (typeof shot.src === 'string' && /\.(mp4|mov|webm|m4v)(?:$|\?)/i.test(shot.src));
   return isVideo ? <CameraVideo shot={shot} filter={filter} box={box} /> : <CameraImage shot={shot} filter={filter} box={box} />;
 }
 

@@ -135,3 +135,14 @@ test('media diagnostics track solved/fallback, role, layout, camera, caption and
   assert.equal(diagnostics.solvedMediaCount, 1); assert.equal(diagnostics.legacyFallbackCount, 1);
   assert.equal(diagnostics.mediaRoleDistribution.HERO, 1); assert.equal(Object.values(diagnostics.qualityVerdicts).reduce((sum, value) => sum + value, 0), 1);
 });
+
+test('reused mp4 video assets missing explicit type still normalize and solve as video media', () => {
+  const analysis = normalizeMediaAnalysis({ id: 'reused-mp4', src: 'assets/scene_001_shot_02_a.mp4', width: 720, height: 1280 }, 'shorts');
+  assert.equal(analysis.type, 'video');
+  assert.equal(analysis.motionPresent, true);
+  const compiled = compile({
+    format: 'shorts',
+    asset: { id: 'reused-mp4', src: 'assets/scene_001_shot_02_a.mp4', width: 720, height: 1280, cropFitness: 0.85, videoTrim: { startTime: 0, endTime: 3 } },
+  });
+  assert.equal(compiled.solvedScene.mediaGeometry.media_primary.mediaType, 'video');
+});

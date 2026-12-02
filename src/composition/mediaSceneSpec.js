@@ -26,8 +26,11 @@ export function normalizeMediaAnalysis(asset, format = 'landscape') {
   const unknownFields = [];
   const values = { dimensions: width && height, aspectRatio: width && height, focalPoint, subjectBounds, faceBounds: asset?.faceBounds, negativeSpaceRegions: asset?.negativeSpaceRegions, cropSlack: asset?.cropSlack, visualBusyness: asset?.visualBusyness, motionPresent: asset?.motionPresent, evidenceStrength: asset?.evidenceStrength };
   Object.entries(values).forEach(([key, value]) => { if (value == null) unknownFields.push(key); });
+  const inferredVideo = asset?.type === 'video'
+    || asset?.mediaType === 'video'
+    || /\.(mp4|mov|webm|m4v)(?:$|\?)/i.test(String(asset?.src || asset?.localPath || ''));
   return {
-    assetId: String(asset?.id || asset?.assetId || asset?.src || 'unknown_asset'), type: asset?.type === 'video' ? 'video' : 'image', src: String(asset?.src || asset?.localPath || ''),
+    assetId: String(asset?.id || asset?.assetId || asset?.src || 'unknown_asset'), type: inferredVideo ? 'video' : 'image', src: String(asset?.src || asset?.localPath || ''),
     dimensions: { width, height }, aspectRatio: width && height ? width / height : null,
     orientation: width && height ? width / height > 1.08 ? 'landscape' : width / height < .92 ? 'portrait' : 'square' : 'unknown',
     focalPoint, subjectBounds, faceBounds: (asset?.faceBounds || []).map(rect).filter(Boolean), protectedRegions,
@@ -35,7 +38,7 @@ export function normalizeMediaAnalysis(asset, format = 'landscape') {
     negativeSpaceRegions: (asset?.negativeSpaceRegions || []).map(rect).filter(Boolean), cropFitness: score == null ? null : clamp01(score),
     cropSlack: asset?.cropSlack ? { x: clamp01(asset.cropSlack.x), y: clamp01(asset.cropSlack.y) } : null,
     visualBusyness: asset?.visualBusyness == null ? null : clamp01(asset.visualBusyness), qualityTier,
-    motionPresent: asset?.motionPresent ?? (asset?.type === 'video' ? true : null), evidenceStrength: asset?.evidenceStrength == null ? null : clamp01(asset.evidenceStrength),
+    motionPresent: asset?.motionPresent ?? (inferredVideo ? true : null), evidenceStrength: asset?.evidenceStrength == null ? null : clamp01(asset.evidenceStrength),
     videoTrim: asset?.videoTrim ? {
       startTime: Number(asset.videoTrim.startTime) || 0,
       endTime: Number(asset.videoTrim.endTime) || 0,

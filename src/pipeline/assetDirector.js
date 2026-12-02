@@ -273,7 +273,10 @@ export function shouldPreferVideoForCoverage({
 
 async function materializeCandidate(item, request, dir, publicDir, sequence, usedHashes) {
   const candidate = item.candidate;
-  const ext = candidate.type === 'video' ? 'mp4' : 'jpg';
+  const isVideoCandidate = candidate.type === 'video'
+    || candidate.mediaType === 'video'
+    || /\.(mp4|mov|webm|m4v)(?:$|\?)/i.test(String(candidate.localPath || candidate.sourceUrl || ''));
+  const ext = isVideoCandidate ? 'mp4' : 'jpg';
   const suffix = sequence < 26 ? String.fromCharCode(97 + sequence) : `cand_${sequence}`;
   const file = path.join(dir, `${request.storyboardShotId}_${suffix}.${ext}`);
 
@@ -281,14 +284,20 @@ async function materializeCandidate(item, request, dir, publicDir, sequence, use
     try {
       await fs.copyFile(candidate.localPath, file);
       const sha256ContentHash = await computeFileSha256(file);
+      const assetType = isVideoCandidate ? 'video' : 'image';
+      const durationValue = Number(candidate.durationSeconds ?? candidate.duration);
       return {
         file,
         hash: candidate.hash || sha256ContentHash,
         sha256ContentHash,
         clipSimilarity: 0.85,
         asset: {
+          type: assetType,
           width: candidate.width || 1920,
           height: candidate.height || 1080,
+          ...(assetType === 'video' && Number.isFinite(durationValue) && durationValue > 0 ? { duration: durationValue } : {}),
+          focal: candidate.focal || { x: 0.5, y: assetType === 'video' ? 0.45 : 0.5 },
+          isDeliberateReuse: true,
           sha256ContentHash,
           src: path.relative(publicDir, file).split(path.sep).join('/'),
           source: candidate.providerId || 'local-bank',
@@ -892,6 +901,11 @@ export async function directAssets(plan, specs, {
         const prevLocalPath = prevAsset?.src ? path.join(publicDir, prevAsset.src) : (matchingPrevious.candidate.localPath || matchingPrevious.candidate.file);
         const reusedCandidate = {
           ...matchingPrevious.candidate,
+          type: prevAsset?.type || matchingPrevious.candidate.type,
+          width: prevAsset?.width || matchingPrevious.candidate.width,
+          height: prevAsset?.height || matchingPrevious.candidate.height,
+          durationSeconds: prevAsset?.duration ?? matchingPrevious.candidate.durationSeconds,
+          focal: prevAsset?.focal || matchingPrevious.candidate.focal,
           localPath: prevLocalPath,
           isDeliberateReuse: true,
           deliberateReuseReason: `Continuing narrative continuity: reusing verified visual for "${request.concept}" with detail crop`,

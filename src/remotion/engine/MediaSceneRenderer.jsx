@@ -5,6 +5,7 @@ import { CrossfadeVideoLoop } from './CrossfadeVideoLoop.jsx';
 import { evaluateMotionValue } from '../../composition/motion/motionChoreographer.js';
 
 const mediaSrc = (src) => /^(https?:|data:|blob:)/.test(src) ? src : staticFile(String(src).replace(/^[/\\]+/, ''));
+const isVideoGeometry = (item) => item?.mediaType === 'video' || item?.type === 'video' || /\.(mp4|mov|webm|m4v)(?:$|\?)/i.test(String(item?.src || ''));
 const tokenColor = (token, palette) => ({ accent: palette.accent, text: palette.text, muted: palette.muted }[token] || token || palette.text);
 
 function stateFor(element, motionPlan, frame) {
@@ -52,7 +53,7 @@ function Media({ element, geometry, motionPlan, frame, totalDurationInFrames }) 
     transformOrigin: `${geometry.objectPosition.x * 100}% ${geometry.objectPosition.y * 100}%`,
     filter: `brightness(${geometry.treatment.brightness}) contrast(${geometry.treatment.contrast})`,
   };
-  const content = geometry.mediaType === 'video'
+  const content = isVideoGeometry(geometry)
     ? (
       <CrossfadeVideoLoop
         src={mediaSrc(geometry.src)}
@@ -79,7 +80,7 @@ export function MediaSceneRenderer({ solvedScene, motionPlan, frameOffset = 0, t
   const primary = solvedScene.mediaGeometry?.media_primary;
   const layered = Boolean(primary && (solvedScene.topology === 'layered-media' || primary.rect.width < solvedScene.viewport.width || primary.rect.height < solvedScene.viewport.height));
   return <AbsoluteFill style={{ background: `linear-gradient(145deg, ${palette.bg}, #15181d)`, overflow: 'hidden' }}>
-    {layered && primary.mediaType !== 'video' && <><div style={{ position: 'absolute', inset: -40, overflow: 'hidden' }}><Img src={mediaSrc(primary.src)} style={{ width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(36px) brightness(.38)' }} /></div><AbsoluteFill style={{ background: 'rgba(0,0,0,.4)' }} /></>}
+    {layered && !isVideoGeometry(primary) && <><div style={{ position: 'absolute', inset: -40, overflow: 'hidden' }}><Img src={mediaSrc(primary.src)} style={{ width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(36px) brightness(.38)' }} /></div><AbsoluteFill style={{ background: 'rgba(0,0,0,.4)' }} /></>}
     {elements.map((element) => {
       if (element.kind === 'media') return <Media key={element.id} element={element} geometry={solvedScene.mediaGeometry?.[element.id]} motionPlan={motionPlan} frame={frame} totalDurationInFrames={totalDurationInFrames} />;
       if (element.kind === 'text' || element.kind === 'annotation') return <Text key={element.id} element={element} layout={solvedScene.textLayout[element.id]} motionPlan={motionPlan} frame={frame} palette={palette} />;
