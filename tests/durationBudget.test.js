@@ -257,3 +257,17 @@ test('production timeline QC allows single-frame quantization boundary without f
   const durCheck = production.checks.find((check) => check.id === 'duration-tolerance');
   assert.equal(durCheck?.ok, true);
 });
+
+test('expansion validation supports compression headroom without discarding valid expansions', () => {
+  const plan = { scenes: [
+    { id: 's1', narration: 'Short first.' },
+    { id: 's2', narration: 'Short second.' },
+  ] };
+  const moderatelyOversized = { scenes: [
+    { id: 's1', narration: 'First scene expanded into a detailed twenty-word explanation that exceeds the narrow strict ceiling but compresses cleanly afterwards.' },
+    { id: 's2', narration: 'Second scene expanded into a detailed twenty-word explanation that exceeds the narrow strict ceiling yet keeps full meaning.' },
+  ] };
+  assert.throws(() => validateExpansionCandidate(plan, moderatelyOversized, 15, 22), /exceeded the word budget/);
+  const allowedWithHeadroom = validateExpansionCandidate(plan, moderatelyOversized, 15, 22, { maxCeilingRatio: 2.2 });
+  assert.ok(allowedWithHeadroom.wordCount >= 15);
+});

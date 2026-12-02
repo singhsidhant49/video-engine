@@ -197,4 +197,74 @@ test('thumbnail planner creates high-CTR curiosity specs and validation rejects 
     format: 'shorts',
   });
   assert.match(shortsPrompt, /9:16 vertical Shorts/i);
+
+  // Overused Hindi boilerplate slogans like "दिमाग झूठ बोलता है!" are rejected so every video gets topic-specific text
+  const clicheRejection = validateThumbnailConcept({
+    thumbnailText: 'दिमाग झूठ बोलता है!',
+    visualConcept: 'Expressive man alone on bed in dim blue room with strong shadow separation',
+  }, { title: 'रात में अकेलापन ज़्यादा क्यों लगता है?', language: 'hi' });
+  assert.equal(clicheRejection.valid, false);
+  assert.ok(clicheRejection.issues.some((issue) => issue.code === 'thumbnail_generic_copy'));
+
+  let plannerCalls = 0;
+  const plannedWithClicheFiltered = await planThumbnailConcepts({
+    title: 'रात में अकेलापन ज़्यादा क्यों लगता है?',
+    topic: 'रात में अकेलापन',
+    hook: 'दिन में आप ठीक होते हैं, रात होते ही मन भारी क्यों लगता है?',
+    language: 'hi',
+    existing: [{ overlayText: 'रात का बोझ' }],
+    llm: { key: 'test', endpoint: 'http://unused', model: 'test', name: 'Test' },
+    call: async () => {
+      plannerCalls += 1;
+      if (plannerCalls === 1) {
+        return {
+          concepts: [
+            {
+              hook: 'रात में दिमाग अलग चलता है',
+              thumbnailText: 'दिमाग झूठ बोलता है!',
+              visualConcept: 'Man sitting alone on bed at night under dim blue lamp light with clean dark left space',
+              primarySubject: 'lonely young man on bed',
+              emotion: 'melancholy',
+              composition: 'Subject right, dark space left',
+              layout: 'text_left_subject_right',
+            },
+          ],
+        };
+      }
+      return {
+        concepts: [
+          {
+            hook: 'रात होते ही खालीपन बढ़ता है',
+            thumbnailText: 'रात का भारीपन',
+            visualConcept: 'Man sitting alone on bed looking out window in dim blue night glow, dark left space',
+            primarySubject: 'lonely young man on bed',
+            emotion: 'loneliness',
+            composition: 'Subject right, dark space left',
+            layout: 'text_left_subject_right',
+          },
+          {
+            hook: 'दिन का शोर छुप जाता है',
+            thumbnailText: 'दिन ठीक, रात भारी',
+            visualConcept: 'Close-up face lit by phone screen in dark bedroom, deep shadow contrast',
+            primarySubject: 'person face in dark bedroom',
+            emotion: 'tension',
+            composition: 'Subject left, dark space right',
+            layout: 'text_right_subject_left',
+          },
+          {
+            hook: 'मन हल्का करने का तरीका',
+            thumbnailText: 'खालीपन ऐसे घटेगा',
+            visualConcept: 'Person opening curtain toward soft dawn light inside bedroom, dark frame left',
+            primarySubject: 'person opening bedroom curtain',
+            emotion: 'relief',
+            composition: 'Subject right, dark space left',
+            layout: 'text_left_subject_right',
+          },
+        ],
+      };
+    },
+  });
+  assert.equal(plannerCalls, 2);
+  assert.equal(plannedWithClicheFiltered[0].thumbnailText, 'रात का भारीपन');
+  assert.notEqual(plannedWithClicheFiltered[0].thumbnailText, 'दिमाग झूठ बोलता है!');
 });

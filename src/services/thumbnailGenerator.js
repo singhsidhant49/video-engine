@@ -71,17 +71,17 @@ export function generateVideoPackage(plan, timeline, options = {}) {
   const hookText = suppliedOverlayCopy[0]
     || conciseThumbnailText(hook.text?.headline || hook.emphasis || title)
     || conciseThumbnailText(topic)
-    || (isHindi ? 'असली सच जानिए' : 'STOP MISSING THIS');
+    || (isHindi ? 'असली कारण समझें' : 'STOP MISSING THIS');
   const tensionCandidate = suppliedOverlayCopy.find((copy) => copy !== hookText)
     || conciseThumbnailText(hook.narration || title)
     || conciseThumbnailText(topic);
   const tensionText = tensionCandidate && tensionCandidate !== hookText
     ? tensionCandidate
-    : conciseThumbnailText(topic, { maxWords: 4 }) || (isHindi ? 'यह गलती न करें' : 'THE HIDDEN COST');
+    : conciseThumbnailText(topic, { maxWords: 4 }) || (isHindi ? 'असली फर्क देखें' : 'THE HIDDEN COST');
   const payoffText = statistic
     ? conciseThumbnailText(`${statistic.data.value}${statistic.data.suffix || ''} ${statistic.data.label || ''}`, { maxWords: 4 })
     : conciseThumbnailText(payoff.text?.headline || payoff.emphasis || payoff.narration || title, { maxWords: 4 });
-  const resolvedPayoffText = payoffText || conciseThumbnailText(topic, { maxWords: 4 }) || (isHindi ? 'असली वजह जानिए' : 'NOBODY SEES THIS');
+  const resolvedPayoffText = payoffText || conciseThumbnailText(topic, { maxWords: 4 }) || (isHindi ? 'सही रास्ता चुनें' : 'NOBODY SEES THIS');
 
   // 1. Generate 3 High-CTR Thumbnail Concepts with structured fields + validation
   const baseHook = hook.narration || metadata.spokenHook || title;

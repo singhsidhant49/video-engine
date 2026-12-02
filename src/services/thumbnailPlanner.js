@@ -5,6 +5,10 @@ const BANNED_GENERIC_THUMBNAIL_COPY = new Set([
   'one decision', 'look closer', 'why it matters', 'wrong lesson', 'silence follows',
   'introduction', 'overview', 'explained', 'the truth',
   'डर है असली', 'काम पहाड़ बना', 'एक कदम काफ़ी',
+  // Overused Hindi boilerplate phrases copied from prompt examples or generic defaults
+  'दिमाग झूठ बोलता है', 'आलस नहीं डर है', 'यहीं गलती करते हो', 'यहीं फंसते हो', 'यहीं फँसते हो',
+  'यहीं फंस जाते हो', 'यहीं फँस जाते हो', 'ज़िंदगी बर्बाद न हो', 'जिंदगी बर्बाद न हो',
+  'यहीं चूक होती है', 'यही सच्चाई है', 'असली वजह जानिए', 'असली सच जानिए', 'यह गलती न करें',
 ]);
 
 const AWKWARD_HINDI_INVERTED_RE = /^(?:\S+\s+है\s+असली|\S+\s+(?:बना|हुआ)\s*|\S+\s+काफी)$/u;
@@ -129,7 +133,7 @@ export function validateThumbnailConcept(concept = {}, {
     if (cleanText.length > 36) {
       warnings.push({ code: 'thumbnail_text_wide_for_mobile', detail: `"${cleanText}" may shrink too small on mobile thumbnails.` });
     }
-    const lowerText = cleanText.toLowerCase().replace(/[?!.।]/g, '').trim();
+    const lowerText = cleanText.toLowerCase().replace(/[,?!.।]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (BANNED_GENERIC_THUMBNAIL_COPY.has(lowerText)) {
       issues.push({ code: 'thumbnail_generic_copy', detail: `Thumbnail copy "${cleanText}" is generic boilerplate.` });
     }
@@ -277,16 +281,40 @@ function deterministicFallbackConcepts({
   const isWeakExisting = !baseText0 || baseText0.split(/\s+/).length < 2 || BANNED_GENERIC_THUMBNAIL_COPY.has(baseText0.toLowerCase());
 
   if (isHindi) {
-    const cleanHookSnippet = sanitizeCuratedThumbnailText(hook, { maxWords: 4, language: 'hi' });
-    const hookText = !isWeakExisting
-      ? baseText0
-      : (cleanHookSnippet && cleanHookSnippet.split(/\s+/).length >= 2 && cleanHookSnippet.length <= 28
-        ? cleanHookSnippet
-        : 'असली वजह जानिए');
+    const normalizeLower = (value) => String(value || '').toLowerCase().replace(/[,?!.।]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const usableHindiCue = (raw) => {
+      const candidate = sanitizeCuratedThumbnailText(raw, { maxWords: 4, maxCharacters: 30, language: 'hi' });
+      const words = candidate.split(/\s+/).filter(Boolean);
+      const lower = normalizeLower(candidate);
+      if (words.length < 2 || candidate.length > 30 || BANNED_GENERIC_THUMBNAIL_COPY.has(lower)) return '';
+      if (/^[A-Za-z0-9\s?!.,'-]+$/.test(candidate)) return '';
+      return candidate;
+    };
+    const hookClauses = String(hook || '').split(/[।?!.,]+/).map((s) => s.trim()).filter(Boolean);
+    const painClauses = String(audiencePainDesire || '').split(/[;।?!.,]+/).map((s) => s.trim()).filter(Boolean);
+    const candidatePool = [
+      !isWeakExisting ? baseText0 : '',
+      usableHindiCue(existing[1]?.overlayText),
+      usableHindiCue(existing[2]?.overlayText),
+      usableHindiCue(hookClauses[0]),
+      usableHindiCue(hookClauses[1]),
+      usableHindiCue(painClauses[0]),
+      usableHindiCue(title),
+    ].filter(Boolean);
+    const pickDistinct = (usedSet, emergency) => {
+      const match = candidatePool.find((text) => !usedSet.has(normalizeLower(text)));
+      const chosen = match || emergency;
+      usedSet.add(normalizeLower(chosen));
+      return chosen;
+    };
+    const usedFallbackCopy = new Set();
+    const text0 = pickDistinct(usedFallbackCopy, 'असली कारण समझें');
+    const text1 = pickDistinct(usedFallbackCopy, 'असली फर्क देखें');
+    const text2 = pickDistinct(usedFallbackCopy, 'सही रास्ता चुनें');
     return [
       {
         hook: hook || title,
-        thumbnailText: hookText,
+        thumbnailText: text0,
         visualConcept: `Photorealistic dramatic close-up reaction showing tension and sudden realization tied directly to ${subjectHint}, vivid amber rim light separating subject sharply from blurred dark slate background`,
         primarySubject: `expressive central person confronting ${subjectHint}`,
         emotion: emotionalAngle || 'curiosity and realization',
@@ -296,7 +324,7 @@ function deterministicFallbackConcepts({
       },
       {
         hook: audiencePainDesire || title,
-        thumbnailText: 'यहीं चूक होती है!',
+        thumbnailText: text1,
         visualConcept: `Stark photorealistic visual contrast around ${subjectHint}: one glowing focal warning object highlighted in crimson light inside an uncluttered moody frame`,
         primarySubject: `illuminated focal object showing hidden cost of ${subjectHint}`,
         emotion: 'urgency',
@@ -306,7 +334,7 @@ function deterministicFallbackConcepts({
       },
       {
         hook: `असली बदलाव कैसे आता है — ${subjectHint}`,
-        thumbnailText: 'यही सच्चाई है!',
+        thumbnailText: text2,
         visualConcept: `Crisp photorealistic symbolic real-world moment illustrating the breakthrough behind ${subjectHint}, warm key light, clean blurred depth background`,
         primarySubject: `clear physical detail proving ${subjectHint}`,
         emotion: 'intrigue',
@@ -375,12 +403,48 @@ export async function planThumbnailConcepts({
   });
 
   let planned = null;
+  let prompt = '';
+  const noTextMode = meditation && metadata?.thumbnailTextMode === 'none';
+
+  const normalizeAiList = (rawList, existingAccepted = []) => {
+    const out = [...existingAccepted];
+    const rejectedReasons = [];
+    for (let i = 0; i < rawList.length && out.length < 3; i++) {
+      const candidate = rawList[i] || {};
+      const textMode = (noTextMode && out.length === 0) ? 'none' : 'overlay';
+      const layout = candidate.layout === 'text_right_subject_left'
+        ? 'text_right_subject_left'
+        : (out.length === 1 ? 'text_right_subject_left' : 'text_left_subject_right');
+      const cleaned = {
+        hook: String(candidate.hook || hook || title).trim().slice(0, 200),
+        thumbnailText: textMode === 'none'
+          ? ''
+          : sanitizeCuratedThumbnailText(candidate.thumbnailText, { maxWords: 5, maxCharacters: 34, language }),
+        visualConcept: String(candidate.visualConcept || fallbacks[out.length]?.visualConcept || '').trim().slice(0, 500),
+        primarySubject: String(candidate.primarySubject || fallbacks[out.length]?.primarySubject || '').trim().slice(0, 200),
+        emotion: String(candidate.emotion || emotionalAngle || 'curiosity').trim().slice(0, 80),
+        composition: String(candidate.composition || fallbacks[out.length]?.composition || '16:9 rule-of-thirds hero subject with clean dark negative space opposite text').trim().slice(0, 300),
+        layout,
+        textMode,
+        palette: fallbacks[out.length]?.palette || { background: '#080C16', text: '#FFFFFF', accent: '#FFD43B', highlight: '#FF4D4D' },
+      };
+      const check = validateThumbnailConcept(cleaned, { title, topic, hook, language, existingConcepts: out });
+      if (check.valid) {
+        out.push({ ...cleaned, validation: check });
+      } else {
+        rejectedReasons.push(`"${cleaned.thumbnailText || '(empty)'}": ${check.issues.map((item) => item.detail).join('; ')}`);
+      }
+    }
+    return { accepted: out, rejectedReasons };
+  };
+
+  let aiAccepted = [];
   if (llm) {
     const langInstruction = isHindi
-      ? 'Write "hook" and "thumbnailText" in natural everyday spoken HINDI (Devanagari only, 2-4 crisp words with clear meaning and curiosity — NEVER copy nouns/numbers straight from the title like "10 सेकंड" or "3 गलतियाँ", NEVER use backward translationese like "डर है असली", and NEVER leave English A-Z letters; write punchy everyday hooks like "आलस नहीं, डर है!", "दिमाग झूठ बोलता है!", "यहीं गलती करते हो!", "ज़िंदगी बर्बाद न हो"). Keep "visualConcept", "primarySubject", "emotion", and "composition" in concise ENGLISH for image generators.'
-      : 'Write "hook" and "thumbnailText" in punchy everyday ENGLISH (2-5 strong words, e.g., "YOUR BRAIN WON\'T STOP", "THEY\'RE LOSING INTEREST", "$0 PROFIT SECRET").';
+      ? 'Write "hook" and "thumbnailText" in fresh, natural everyday spoken HINDI (Devanagari only, 2-4 crisp curiosity words tailored specifically to THIS exact video topic and emotional conflict — NEVER reuse generic psychology stock slogans across videos, NEVER copy nouns/numbers straight from the title like "10 सेकंड" or "3 गलतियाँ", NEVER use backward translationese like "डर है असली", and NEVER leave English A-Z letters). Make each of the 3 thumbnailText options unmistakably about this specific subject rather than interchangeable clichés. Keep "visualConcept", "primarySubject", "emotion", and "composition" in concise ENGLISH for image generators.'
+      : 'Write "hook" and "thumbnailText" in punchy everyday ENGLISH (2-5 strong topic-specific words, e.g., "YOUR BRAIN WON\'T STOP", "THEY\'RE LOSING INTEREST", "$0 PROFIT SECRET"). Never reuse generic boilerplate across different videos.';
 
-    const prompt = `You are a top 0.1% YouTube Thumbnail Creative Director (like MrBeast / Veritasium / Johnny Harris / Ali Abdaal packaging teams).
+    prompt = `You are a top 0.1% YouTube Thumbnail Creative Director (like MrBeast / Veritasium / Johnny Harris / Ali Abdaal packaging teams).
 Design 3 distinct high-CTR 16:9 YouTube thumbnail concepts for this video:
 
 VIDEO INPUTS:
@@ -409,49 +473,50 @@ Return JSON only:
       const result = await call(llm, [
         { role: 'system', content: 'You engineer high-CTR YouTube thumbnails with extreme mobile clarity, zero clutter, and psychological curiosity. Reply with valid JSON only.' },
         { role: 'user', content: prompt },
-      ]);
+      ], { temperature: 0.65 });
       if (Array.isArray(result?.concepts) && result.concepts.length) {
         planned = result.concepts;
+        const firstPass = normalizeAiList(planned);
+        aiAccepted = firstPass.accepted;
+        if (aiAccepted.length < 3 && firstPass.rejectedReasons.length) {
+          try {
+            const retryResult = await call(llm, [
+              { role: 'system', content: 'You engineer high-CTR YouTube thumbnails with extreme mobile clarity, zero clutter, and psychological curiosity. Reply with valid JSON only.' },
+              { role: 'user', content: prompt },
+              { role: 'assistant', content: JSON.stringify({ concepts: planned }) },
+              {
+                role: 'user',
+                content: `Some concepts were rejected because they were generic or overlapped the title:\n${firstPass.rejectedReasons.join('\n')}\nGenerate ${3 - aiAccepted.length} replacement concept(s) (or all 3 fresh) whose "thumbnailText" is 100% specific to THIS video's topic ("${title}"), NOT reusable boilerplate, and distinct from: ${aiAccepted.map((c) => `"${c.thumbnailText}"`).join(', ') || 'none'}. Return JSON only: {"concepts":[...]}.`,
+              },
+            ], { temperature: 0.7 });
+            if (Array.isArray(retryResult?.concepts) && retryResult.concepts.length) {
+              aiAccepted = normalizeAiList(retryResult.concepts, aiAccepted).accepted;
+            }
+          } catch (retryErr) {
+            console.warn(`   ⚠️ AI thumbnail correction retry skipped (${retryErr.message}).`);
+          }
+        }
       }
     } catch (error) {
       console.warn(`   ⚠️ AI thumbnail concept planner failed (${error.message}); using validated fallback concepts.`);
     }
   }
 
-  const rawList = (planned && planned.length ? [...planned, ...fallbacks] : fallbacks).slice(0, 6);
-  const accepted = [];
-  // Only calm meditation thumbnails should ever intentionally omit overlay text;
-  // regular YouTube videos and Shorts always require strong 2-5 word hook text.
-  const noTextMode = meditation && metadata?.thumbnailTextMode === 'none';
-
-  for (let i = 0; i < rawList.length && accepted.length < 3; i++) {
-    const candidate = rawList[i] || {};
+  const accepted = [...aiAccepted];
+  // Fill any remaining slots only if AI is disabled/unavailable or produced fewer than 3 valid concepts
+  for (let i = 0; i < fallbacks.length && accepted.length < 3; i++) {
+    const fb = fallbacks[i] || {};
     const textMode = (noTextMode && accepted.length === 0) ? 'none' : 'overlay';
-    const layout = candidate.layout === 'text_right_subject_left' ? 'text_right_subject_left' : (accepted.length === 1 ? 'text_right_subject_left' : 'text_left_subject_right');
+    const layout = fb.layout === 'text_right_subject_left' ? 'text_right_subject_left' : (accepted.length === 1 ? 'text_right_subject_left' : 'text_left_subject_right');
     const cleaned = {
-      hook: String(candidate.hook || hook || title).trim().slice(0, 200),
-      thumbnailText: textMode === 'none'
-        ? ''
-        : sanitizeCuratedThumbnailText(candidate.thumbnailText || fallbacks[accepted.length]?.thumbnailText, { maxWords: 5, maxCharacters: 34, language }),
-      visualConcept: String(candidate.visualConcept || fallbacks[accepted.length]?.visualConcept || '').trim().slice(0, 500),
-      primarySubject: String(candidate.primarySubject || fallbacks[accepted.length]?.primarySubject || '').trim().slice(0, 200),
-      emotion: String(candidate.emotion || emotionalAngle || 'curiosity').trim().slice(0, 80),
-      composition: String(candidate.composition || fallbacks[accepted.length]?.composition || '16:9 rule-of-thirds hero subject with clean dark negative space opposite text').trim().slice(0, 300),
+      ...fb,
+      thumbnailText: textMode === 'none' ? '' : sanitizeCuratedThumbnailText(fb.thumbnailText, { maxWords: 5, maxCharacters: 34, language }),
       layout,
       textMode,
-      palette: fallbacks[accepted.length]?.palette || { background: '#080C16', text: '#FFFFFF', accent: '#FFD43B', highlight: '#FF4D4D' },
+      palette: fb.palette || { background: '#080C16', text: '#FFFFFF', accent: '#FFD43B', highlight: '#FF4D4D' },
     };
-
-    const check = validateThumbnailConcept(cleaned, {
-      title,
-      topic,
-      hook,
-      language,
-      existingConcepts: accepted,
-    });
-    if (check.valid || i >= fallbacks.length) {
-      accepted.push({ ...cleaned, validation: check });
-    }
+    const check = validateThumbnailConcept(cleaned, { title, topic, hook, language, existingConcepts: accepted });
+    accepted.push({ ...cleaned, validation: check });
   }
 
   // Ensure always 3 distinct concepts

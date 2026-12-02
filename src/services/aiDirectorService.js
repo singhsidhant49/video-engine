@@ -554,7 +554,7 @@ function expansionSceneBudgets(scenes, targetWords) {
 }
 
 /** Validate the complete expansion before mutating the working plan. */
-export function validateExpansionCandidate(plan, expanded, minWords, maxWords) {
+export function validateExpansionCandidate(plan, expanded, minWords, maxWords, { maxCeilingRatio = 1.25 } = {}) {
   if (!Array.isArray(expanded?.scenes) || expanded.scenes.length !== plan.scenes.length) {
     throw new Error(`expansion response changed the scene count (expected ${plan.scenes.length})`);
   }
@@ -577,7 +577,7 @@ export function validateExpansionCandidate(plan, expanded, minWords, maxWords) {
   const wordCount = replacements.map((item) => item.narration).join(' ').split(/\s+/).filter(Boolean).length;
   if (wordCount < minWords) throw new Error(`expansion response undershot the word budget (${wordCount} words; minimum ${minWords})`);
   // Allow headroom for post-expansion sentence-safe compression instead of rejecting usable candidates
-  const allowedExpansionCeiling = Math.max(maxWords, Math.round(maxWords * 1.25));
+  const allowedExpansionCeiling = Math.max(maxWords, Math.round(maxWords * maxCeilingRatio));
   if (wordCount > allowedExpansionCeiling) throw new Error(`expansion response exceeded the word budget (${wordCount} words; maximum ${allowedExpansionCeiling})`);
   return { replacements, wordCount };
 }
@@ -610,7 +610,7 @@ export async function expandPlanScript(plan, targetWords, minWords = Math.round(
         content: `Expand this ${currentWords}-word script to between ${minWords} and ${maxWords} words. Keep exactly ${sceneList.length} scenes and the same IDs. Each input scene includes its required targetWords; keep each rewritten scene within 10% of that target. Add definitions, causal explanation, concrete real-world examples grounded in the existing meaning, and natural transitions. NEVER invent generic fictional characters (like "Rahul" / "राहुल" or "Doctor Meera" / "डॉक्टर मीरा"), NEVER write meta-filler ("In this video we will", "इस वीडियो में हम जानेंगे"), and do not repeat sentences.${isHindi ? ' Keep all Hindi simple, natural, and grammatically complete in Devanagari script.' : ''} This is corrective attempt ${correctionAttempt + 1}; a response below ${minWords} total words is invalid. Return {"scenes":[{"id":string,"narration":string,"emphasis":string|null}]} only.\n${JSON.stringify(sceneList)}`,
       },
     ], { temperature: 0.35, retries: 2, timeoutMs: 60000 });
-    const { replacements } = validateExpansionCandidate(plan, expanded, minWords, maxWords);
+    const { replacements } = validateExpansionCandidate(plan, expanded, minWords, maxWords, { maxCeilingRatio: 2.2 });
     if (!Array.isArray(expanded?.scenes) || expanded.scenes.length !== plan.scenes.length) {
       if (correctionAttempt < 1) {
         console.warn('   Expansion response changed the scene count; requesting one corrective expansion pass.');

@@ -150,18 +150,46 @@ function safeGenerationFailure(error) {
       message: `${provider} rate limit reached; retry will resume shortly.`,
     };
   }
-  if (/ffmpeg closed its remotion|shared-memory ack pipe|enos?pc|no space left on device/i.test(message)) {
+  if (/enos?pc|no space left on device/i.test(message)) {
+    return {
+      code: 'STORAGE_FULL',
+      message: 'Server disk space exhausted; clear old renders and retry.',
+    };
+  }
+  if (/encodingerror|error loading image with src|source image cannot be decoded/i.test(message)) {
+    return {
+      code: 'RENDER_MEDIA_DECODE_FAILED',
+      message: 'Render could not decode a visual asset; retrying from assets will repair it.',
+    };
+  }
+  if (/ffmpeg closed its remotion|shared-memory ack pipe/i.test(message)) {
     return {
       code: 'RENDER_ENCODER_FAILED',
       message: 'Video encoder interrupted during rendering; retry resumes from completed segments.',
     };
   }
-  return { code: error?.code || 'GENERATION_FAILED', message: 'Video generation failed' };
+  if (/delayrender|cancellederror|chromium|target closed|navigation failed/i.test(message)) {
+    return {
+      code: 'RENDER_BROWSER_FAILED',
+      message: 'Render browser crashed or timed out; retry resumes from completed segments.',
+    };
+  }
+  const sanitized = message
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/([?&](?:key|token|secret|password|auth)=)[^&\s]+/gi, '$1[redacted]')
+    .replace(/(?:\/app|\/Users|\/home|\/var|\/tmp)\/[^\s:'")]+/g, '[path]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return {
+    code: error?.code || 'GENERATION_FAILED',
+    message: sanitized ? `Video generation failed: ${sanitized.slice(0, 160)}` : 'Video generation failed',
+  };
 }
 
 const NON_RETRYABLE_CODES = new Set([
   'PROVIDER_CREDITS_EXHAUSTED',
   'PROVIDER_AUTH_FAILED',
+  'STORAGE_FULL',
   'NARRATION_QC_FAILED',
   'SCRIPT_DURATION_BUDGET_FAILED',
   'CREATIVE_QC_FAILED',
@@ -172,6 +200,8 @@ const NON_RETRYABLE_CODES = new Set([
 const AUTOMATIC_RETRY_CODES = new Set([
   'GENERATION_FAILED',
   'RENDER_ENCODER_FAILED',
+  'RENDER_MEDIA_DECODE_FAILED',
+  'RENDER_BROWSER_FAILED',
   'TTS_UNAVAILABLE',
   'VIDEO_JOB_TIMEOUT',
   'RENDER_STALLED_OR_CRASHED',

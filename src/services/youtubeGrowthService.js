@@ -38,6 +38,78 @@ const POWER = /\b(why|hidden|secret|mistake|truth|blueprint|paradox|impossible|t
 const POWER_HINDI = /(?:क्यों|कैसे|सच|रहस्य|गलती|खतरनाक|असली|कभी|सबसे|बड़ा|फायदा|नुकसान|तरीका)/g;
 const WEAK = /^(an overview of|video about|introduction to|understanding|a guide to)\b/i;
 const TITLE_STOP_WORDS = new Set(['the', 'a', 'an', 'about', 'why', 'how', 'what', 'this', 'that', 'your', 'hidden', 'truth', 'mistake', 'और', 'के', 'की', 'का', 'में', 'है', 'हैं', 'से', 'को', 'पर']);
+const CONCEPT_EXTRA_STOP_WORDS = new Set([
+  'changes', 'everything', 'wrong', 'people', 'most', 'reason', 'real', 'secret', 'explained',
+  'तो', 'यह', 'वह', 'एक', 'जो', 'क्यों', 'कैसे', 'क्या', 'असली', 'तरीका', 'कारण', 'सच', 'कहानी', 'नुकसान', 'ज्यादातर', 'लोग',
+]);
+const BILINGUAL_CONCEPT_STEMS = new Map([
+  ['emotional', 'emotion'], ['emotions', 'emotion'], ['emotion', 'emotion'], ['इमोशनल', 'emotion'], ['भावनात्मक', 'emotion'], ['भावनाओं', 'emotion'],
+  ['control', 'control'], ['कंट्रोल', 'control'], ['काबू', 'control'], ['रुकने', 'control'], ['रोकने', 'control'],
+  ['reaction', 'react'], ['react', 'react'], ['रिएक्शन', 'react'], ['प्रतिक्रिया', 'react'],
+  ['cognitive', 'cognitive'], ['कॉग्निटिव', 'cognitive'],
+  ['bias', 'bias'], ['biases', 'bias'], ['बायस', 'bias'], ['बायसेस', 'bias'], ['भ्रम', 'bias'],
+  ['procrastination', 'procrastinate'], ['procrastinate', 'procrastinate'], ['प्रोक्रास्टिनेशन', 'procrastinate'], ['टालमटोल', 'procrastinate'], ['टालते', 'procrastinate'],
+  ['loneliness', 'lonely'], ['lonely', 'lonely'], ['alone', 'lonely'], ['अकेलापन', 'lonely'], ['अकेलेपन', 'lonely'], ['अकेला', 'lonely'],
+  ['anger', 'anger'], ['angry', 'anger'], ['गुस्सा', 'anger'], ['गुस्से', 'anger'], ['क्रोध', 'anger'],
+  ['relationship', 'relationship'], ['relationships', 'relationship'], ['रिलेशनशिप', 'relationship'], ['रिश्तों', 'relationship'], ['रिश्ते', 'relationship'], ['रिश्ता', 'relationship'],
+  ['behavior', 'behavior'], ['behaviour', 'behavior'], ['बिहेवियर', 'behavior'], ['व्यवहार', 'behavior'],
+  ['habit', 'habit'], ['habits', 'habit'], ['आदत', 'habit'], ['आदतें', 'habit'],
+  ['second', 'second'], ['seconds', 'second'], ['सेकंड', 'second'],
+  ['night', 'night'], ['रात', 'night'], ['नींद', 'sleep'], ['sleep', 'sleep'],
+  ['mind', 'mind'], ['brain', 'mind'], ['दिमाग', 'mind'], ['दिमाग़', 'mind'], ['मन', 'mind'],
+  ['mistake', 'mistake'], ['mistakes', 'mistake'], ['गलती', 'mistake'], ['गलतियाँ', 'mistake'], ['गलतियां', 'mistake'],
+  ['focus', 'focus'], ['फोकस', 'focus'], ['ध्यान', 'focus'],
+  ['stress', 'stress'], ['anxiety', 'stress'], ['तनाव', 'stress'], ['चिंता', 'stress'],
+  ['decision', 'decision'], ['decisions', 'decision'], ['फैसले', 'decision'], ['निर्णय', 'decision'],
+  ['overthinking', 'overthink'], ['ओवरथिंकिंग', 'overthink'],
+  ['confidence', 'confidence'], ['आत्मविश्वास', 'confidence'], ['कॉन्फिडेंस', 'confidence'],
+]);
+const PILLAR_HINDI_MAP = new Map([
+  ['human behavior', 'इंसानी व्यवहार'],
+  ['relationship psychology', 'रिश्तों की समझ'],
+  ['emotional intelligence', 'इमोशनल समझ'],
+  ['cognitive biases', 'दिमाग की भूल'],
+  ['habits and motivation', 'आदतें और मोटिवेशन'],
+  ['personality and identity', 'पर्सनैलिटी और पहचान'],
+]);
+function translatePillarToHindi(rawPillar) {
+  const clean = String(rawPillar || '').trim();
+  const mapped = PILLAR_HINDI_MAP.get(clean.toLowerCase());
+  if (mapped) return mapped;
+  const simplified = normalizeTextForTts(clean, { language: 'hi' });
+  return /^[A-Za-z0-9\s-]+$/.test(simplified) ? 'दिमाग की सोच' : simplified;
+}
+function canonicalTokens(value) {
+  const raw = String(value || '').normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [];
+  const out = new Set();
+  for (const token of raw) {
+    if (token.length <= 1) continue;
+    if (TITLE_STOP_WORDS.has(token) || CONCEPT_EXTRA_STOP_WORDS.has(token)) continue;
+    const stem = BILINGUAL_CONCEPT_STEMS.get(token) || (token.length > 2 || /^\d+$/.test(token) ? token : '');
+    if (stem && !TITLE_STOP_WORDS.has(stem) && !CONCEPT_EXTRA_STOP_WORDS.has(stem)) out.add(stem);
+  }
+  return out;
+}
+function jaccardSets(a, b) {
+  if (!a.size || !b.size) return 0;
+  const intersection = [...a].filter((token) => b.has(token)).length;
+  return intersection / new Set([...a, ...b]).size;
+}
+function isConceptDuplicate(left = {}, right = {}) {
+  const leftTitle = String(left.title || '').trim().toLowerCase();
+  const rightTitle = String(right.title || '').trim().toLowerCase();
+  if (leftTitle && rightTitle && leftTitle === rightTitle) return true;
+  if (titleSimilarity(leftTitle, rightTitle) >= 0.55) return true;
+  const leftConcept = canonicalTokens(`${left.title || ''} ${left.primaryKeyword || ''} ${left.spokenHook || ''}`);
+  const rightConcept = canonicalTokens(`${right.title || ''} ${right.primaryKeyword || ''} ${right.spokenHook || ''}`);
+  if (jaccardSets(leftConcept, rightConcept) >= 0.48) return true;
+  const leftKw = canonicalTokens(left.primaryKeyword || '');
+  const rightKw = canonicalTokens(right.primaryKeyword || '');
+  if (jaccardSets(leftKw, rightKw) >= 0.65 && jaccardSets(canonicalTokens(`${left.title || ''} ${left.spokenHook || ''}`), canonicalTokens(`${right.title || ''} ${right.spokenHook || ''}`)) >= 0.28) {
+    return true;
+  }
+  return false;
+}
 const researchCache = new Map();
 const RESEARCH_CACHE_MS = 6 * 60 * 60 * 1_000;
 const MEDITATION_CHANNEL_RE = /\b(?:meditat(?:e|ion|ive)?|mindful(?:ness)?|breathwork|body scan|sleep sounds?|guided relaxation|calm(?:ing)?|bedtime)\b|ध्यान|मेडिटेशन|नींद|शांति|प्राणायाम/i;
@@ -256,20 +328,31 @@ function marketSignalsForIdea({ title, primaryKeyword, contentPillar }, results)
   };
 }
 
-function buildTitleCandidates(item, selectedTitle, fallbackAngle) {
+function buildTitleCandidates(item, selectedTitle, fallbackAngle, { isHindi = false } = {}) {
   const supplied = Array.isArray(item.titleCandidates) ? item.titleCandidates : [];
-  const tailoredFallbacks = item.meditationChannel ? [
+  const hindi = isHindi || /[\u0900-\u097F]/.test(`${selectedTitle || ''} ${item.spokenHook || ''}`);
+  const hindiPillar = hindi ? translatePillarToHindi(item.contentPillar || item.primaryKeyword || 'दिमाग की सोच') : '';
+  const tailoredFallbacks = item.meditationChannel ? (hindi ? [
+    { text: `${hindiPillar || 'शांत ध्यान'} से मन को हल्का करें`, angle: 'practice_outcome' },
+    { text: `नींद और सुकून के लिए आसान अभ्यास`, angle: 'gentle_invitation' },
+  ] : [
     { text: `${item.contentPillar || 'Guided Meditation'} for a Calmer Mind`, angle: 'practice_outcome' },
     { text: `A Gentle ${item.contentPillar || 'Mindfulness'} Practice`, angle: 'gentle_invitation' },
+  ]) : (hindi ? [
+    { text: `${hindiPillar} का वह पहलू जो रोज असर डालता है`, angle: 'outcome_reveal' },
+    { text: `${hindiPillar} को लेकर लोग यह गलती क्यों करते हैं?`, angle: 'curiosity_gap' },
   ] : [
     { text: `Why ${item.contentPillar || item.primaryKeyword || 'This'} Changes Everything`, angle: 'outcome_reveal' },
     { text: `The Hidden ${item.contentPillar || item.primaryKeyword || 'Truth'} Mistake`, angle: 'curiosity_gap' },
-  ];
-  const candidates = [
+  ]);
+  const normalizedSupplied = supplied
+    .map((value) => (typeof value === 'string' ? { text: value, angle: 'alternative' } : value))
+    .filter((candidate) => !(hindi && /^[A-Za-z0-9\s:?!.,'&-]+$/.test(String(candidate?.text || '').trim())));
+  const primaryList = [
     { text: selectedTitle, angle: item.packagingExperiment?.titleAngle || fallbackAngle },
-    ...supplied.map((value) => typeof value === 'string' ? { text: value, angle: 'alternative' } : value),
-    ...tailoredFallbacks,
+    ...normalizedSupplied,
   ];
+  const candidates = normalizedSupplied.length >= 2 ? primaryList : [...primaryList, ...tailoredFallbacks];
   const seen = new Set();
   return candidates.map((candidate) => ({
     text: String(candidate?.text || '').trim().slice(0, 100),
@@ -287,11 +370,12 @@ function buildThumbnailCandidates(item, selectedConcept, fallbackVariant, { isHi
     ?? supplied.find((candidate) => typeof candidate === 'object' && candidate?.overlayText)?.overlayText
     ?? '').trim();
   const hindi = isHindi || /[\u0900-\u097F]/.test(`${item.title || ''} ${item.spokenHook || ''} ${selectedOverlayText}`);
+  const hindiHookCue = String(item.spokenHook || item.whyThisIdea || '').split(/[।?!.,]+/)[0]?.trim().split(/\s+/).slice(0, 4).join(' ') || '';
   const tailoredFallbacks = item.meditationChannel ? [
     {
       concept: `One calm subject in a natural breathing posture, soft warm rim light, relaxed eyes, deep uncluttered negative space`,
       variant: 'calm_portrait',
-      overlayText: hindi ? 'मन शांत करें' : 'QUIET YOUR MIND',
+      overlayText: hindi ? (hindiHookCue || 'मन शांत करें') : 'QUIET YOUR MIND',
     },
     {
       concept: `A peaceful twilight landscape that represents ${item.contentPillar || 'rest'}, single warm focal light source, no clutter`,
@@ -302,12 +386,12 @@ function buildThumbnailCandidates(item, selectedConcept, fallbackVariant, { isHi
     {
       concept: `Expressive close-up reaction confronting ${item.contentPillar || item.primaryKeyword || 'the central tension'}, strong rim lighting and clean dark bokeh separation`,
       variant: 'expressive_subject',
-      overlayText: hindi ? 'असली सच जानिए' : 'STOP MISSING THIS',
+      overlayText: hindi ? hindiHookCue : 'STOP MISSING THIS',
     },
     {
       concept: `Dramatic stark contrast around ${item.contentPillar || item.primaryKeyword || 'the outcome'}, crisp focal object in spotlight, dark negative space`,
       variant: 'object_closeup',
-      overlayText: hindi ? 'यह गलती न करें' : 'THE HIDDEN COST',
+      overlayText: hindi ? '' : 'THE HIDDEN COST',
     },
   ];
   const candidates = [
@@ -556,8 +640,7 @@ function heuristicIdeas(channel, count, history, performance) {
   const results = [];
   for (let index = 0; results.length < count && index < count * 8; index++) {
     const rawPillar = channel.contentPillars[(seed[index % seed.length] + index) % channel.contentPillars.length];
-    const simplifiedPillar = isHindi ? normalizeTextForTts(rawPillar, { language: 'hi' }) : rawPillar;
-    const pillar = isHindi && /^[A-Za-z0-9\s-]+$/.test(simplifiedPillar) ? 'दिमाग की सोच' : simplifiedPillar;
+    const pillar = isHindi ? translatePillarToHindi(rawPillar) : rawPillar;
     const formula = GENERAL_HOOK_FORMULAS[(seed[(index + 7) % seed.length] + index) % GENERAL_HOOK_FORMULAS.length];
     const patterns = isHindi ? [
       `${pillar} का वह सच जो कोई नहीं बताता`,
@@ -591,7 +674,8 @@ function heuristicIdeas(channel, count, history, performance) {
       `A Better Way to Approach ${pillar}`,
     ];
     const title = patterns[index % patterns.length].slice(0, 100);
-    if (used.has(title.toLowerCase()) || history.some((idea) => titleSimilarity(idea.title, title) >= 0.6) || results.some((idea) => titleSimilarity(idea.title, title) >= 0.8)) continue;
+    const spokenHook = isHindi ? `${pillar} के बारे में एक जरूरी बात जो ज्यादातर लोग नजरअंदाज कर देते हैं।` : formula.template(pillar);
+    if (used.has(title.toLowerCase()) || history.some((idea) => isConceptDuplicate({ title, primaryKeyword: pillar, spokenHook }, idea)) || results.some((idea) => titleSimilarity(idea.title, title) >= 0.8)) continue;
     const titleScore = scoreTitle(title);
     const formats = channel.productionDefaults?.formats?.length
       ? channel.productionDefaults.formats
@@ -614,7 +698,7 @@ function heuristicIdeas(channel, count, history, performance) {
     results.push({
       title,
       hookFormula: formula.id,
-      spokenHook: isHindi ? `${pillar} के बारे में एक जरूरी बात जो ज्यादातर लोग नजरअंदाज कर देते हैं।` : formula.template(pillar),
+      spokenHook,
       narrativeArc: isHindi
         ? `${pillar} से जुड़ी एक अनदेखी बात से शुरुआत करें; आसान उदाहरण से असली वजह समझाएं; और साफ, काम की बात पर खत्म करें।`
         : `Open with a concrete contradiction about ${pillar}; reveal the overlooked mechanism with a specific example; resolve the opening promise with an actionable conclusion for ${channel.targetAudience}.`,
@@ -790,7 +874,9 @@ Supported video formats: ${supportedFormats.join(', ')}
 Duration mode: ${channel.productionDefaults?.durationMode || 'llm'}
 Shorts duration range: ${ranges.shorts.min}-${ranges.shorts.max} seconds
 Landscape duration range: ${ranges.landscape.min}-${ranges.landscape.max} seconds
-Avoid prior titles: ${history.slice(0, 50).map((idea) => idea.title).join(' | ') || 'none'}
+Avoid prior titles (DO NOT reuse or rephrase these): ${history.slice(0, 60).map((idea) => idea.title).join(' | ') || 'none'}
+Already covered keywords & mechanisms (DO NOT repeat these topics even with different wording or translated Hindi/English terms): ${[...new Set(history.map((idea) => idea.primaryKeyword).filter(Boolean))].slice(0, 40).join(' | ') || 'none'}
+Prior opening hooks to avoid repeating: ${history.slice(0, 20).map((idea) => String(idea.spokenHook || '').slice(0, 80)).filter(Boolean).join(' | ') || 'none'}
 First-party performance evidence (JSON; empty means no evidence): ${JSON.stringify(performanceSummary)}
 Recent YouTube market evidence (JSON; search discovery is directional, not proof of demand): ${JSON.stringify(marketResearch)}
 Allowed hookFormula values: ${formulas}
@@ -824,8 +910,8 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
   const recentExperiments = history.slice(0, 10);
   const usageCount = (field, value) => recentExperiments.filter((idea) => idea.packagingExperiment?.[field] === value).length;
   const chosenBatchTitles = history.map((item) => item.title).filter(Boolean);
-  const candidates = Array.isArray(raw) ? [...raw, ...fallback] : fallback;
-  const normalized = candidates.map((item, index) => {
+  const candidates = Array.isArray(raw) && raw.length ? raw : fallback;
+  const normalizeCandidateList = (sourceList) => sourceList.map((item, index) => {
     const base = fallback[index % Math.max(1, fallback.length)] || heuristicIdeas(channel, 1, [], performanceSummary)[0];
     let title = String(item.title || base.title || '').trim().slice(0, 100);
     if (meditationChannel && MEDITATION_CLICKBAIT_RE.test(title)) title = base.title;
@@ -897,7 +983,7 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
       performanceEvidenceScore: performanceEvidence.score,
       performanceEvidenceReason: performanceEvidence.reason,
       thumbnailConcept,
-      titleCandidates: buildTitleCandidates({ ...item, contentPillar, primaryKeyword, meditationChannel }, title, item.packagingExperiment?.titleAngle || base.packagingExperiment.titleAngle),
+      titleCandidates: buildTitleCandidates({ ...item, contentPillar, primaryKeyword, meditationChannel }, title, item.packagingExperiment?.titleAngle || base.packagingExperiment.titleAngle, { isHindi: isHindiChannel }),
       thumbnailCandidates: buildThumbnailCandidates({ ...item, contentPillar, primaryKeyword, meditationChannel }, thumbnailConcept, item.packagingExperiment?.thumbnailVariant || base.packagingExperiment.thumbnailVariant, { isHindi: isHindiChannel }),
       packagingExperiment: {
         titleAngle,
@@ -914,10 +1000,30 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
     });
     chosenBatchTitles.push(selected.title);
     return selected;
-  }).filter((item, index, all) => item.title.length >= 5
-    && !prior.has(item.title.toLowerCase())
-    && !history.some((priorIdea) => titleSimilarity(priorIdea.title, item.title) >= 0.6)
-    && all.findIndex((candidate) => titleSimilarity(candidate.title, item.title) >= 0.85) === index);
+  });
+
+  const deduplicateBatch = (list, strictIntraBatch = true) => {
+    const kept = [];
+    for (const item of list) {
+      if (item.title.length < 5) continue;
+      if (prior.has(item.title.toLowerCase())) continue;
+      if (history.some((priorIdea) => isConceptDuplicate(item, priorIdea))) continue;
+      if (strictIntraBatch ? kept.some((existing) => isConceptDuplicate(item, existing)) : kept.some((existing) => titleSimilarity(existing.title, item.title) >= 0.75)) continue;
+      kept.push(item);
+    }
+    return kept;
+  };
+
+  let normalized = deduplicateBatch(normalizeCandidateList(candidates), Boolean(Array.isArray(raw) && raw.length));
+  if (Array.isArray(raw) && raw.length && normalized.length < bounded) {
+    const fallbackNormalized = deduplicateBatch(normalizeCandidateList(fallback), false);
+    for (const fb of fallbackNormalized) {
+      if (normalized.length >= bounded) break;
+      if (!normalized.some((existing) => titleSimilarity(existing.title, fb.title) >= 0.65 || existing.title.toLowerCase() === fb.title.toLowerCase())) {
+        normalized.push(fb);
+      }
+    }
+  }
   const ranked = rankGrowthIdeas(normalized);
   if (ranked.length) return ranked.slice(0, bounded);
   const fallbackTitles = history.map((item) => item.title).filter(Boolean);
@@ -927,7 +1033,7 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
     const selected = selectOptimalPackaging({
       ...idea, compositeScore: scoreBreakdown.total, scoreBreakdown,
       performanceEvidenceScore: performanceEvidence.score, performanceEvidenceReason: performanceEvidence.reason,
-      titleCandidates: buildTitleCandidates(idea, idea.title, idea.packagingExperiment.titleAngle),
+      titleCandidates: buildTitleCandidates(idea, idea.title, idea.packagingExperiment.titleAngle, { isHindi: isHindiChannel }),
       thumbnailCandidates: buildThumbnailCandidates(idea, idea.thumbnailConcept, idea.packagingExperiment.thumbnailVariant, { isHindi: normalizeLanguageCode(channel.language) === 'hi' }),
       marketEvidence: marketSignalsForIdea(idea, marketResearch),
     }, { performanceSummary, recentIdeas: history, isMeditation: meditationChannel, excludedTitles: fallbackTitles });

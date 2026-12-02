@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
+import sharp from 'sharp';
 import { ChannelPatchSchema, ChannelProfileSchema, publicChannel } from '../src/models/channel.schema.js';
 import { ChannelStore } from '../src/server/channelStore.js';
 import { parseCron, isCronDue, findDueCronSlot, ChannelScheduler } from '../src/server/channelScheduler.js';
@@ -553,4 +555,129 @@ test('channel HTTP API validates schedules and completes CRUD plus brainstorming
   assert.equal(invalidIdeaFilter.status, 400); assert.equal((await invalidIdeaFilter.json()).error.code, 'INVALID_STATUS_FILTER');
   const listed = await fetch(`${base}/channels`); assert.equal((await listed.json()).channels.length, 1);
   assert.equal((await fetch(`${base}/channels/api-channel`, { method: 'DELETE' })).status, 204);
+});
+
+test('Hindi growth ideation avoids untranslated English pillars, English title clones, and cross-script repeats', async () => {
+  const hindiChannel = channel({
+    id: 'minddecoded',
+    name: 'MindDecoded',
+    language: 'hi',
+    niche: 'Psychology & Human Behavior',
+    contentPillars: ['relationship psychology', 'emotional intelligence', 'cognitive biases'],
+    audiencePainPoints: ['emotional control', 'overthinking'],
+  });
+  const history = [{
+    id: 'idea-prev-1',
+    channelId: hindiChannel.id,
+    title: 'रात में अकेलापन ज़्यादा क्यों लगता है?',
+    primaryKeyword: 'रात में अकेलापन',
+    spokenHook: 'दिन में सब ठीक लगता है लेकिन रात को अकेलापन बढ़ जाता है।',
+  }, {
+    id: 'idea-prev-2',
+    channelId: hindiChannel.id,
+    title: 'Emotional control: reaction से पहले का 10 सेकंड',
+    primaryKeyword: 'emotional control कैसे करें',
+    spokenHook: 'गुस्से और प्रतिक्रिया के बीच सिर्फ 10 सेकंड होते हैं।',
+  }];
+  const offlineBatch = await brainstormGrowthIdeas(hindiChannel, { count: 4, history, useAi: false });
+  assert.equal(offlineBatch.length, 4);
+  for (const idea of offlineBatch) {
+    assert.equal(/[A-Za-z]{4,}/.test(idea.title), false, `Hindi offline title should not leak raw English pillar: ${idea.title}`);
+    assert.equal(idea.titleCandidates.some((c) => /Changes Everything|The Hidden .* Mistake/i.test(c.text)), false);
+  }
+});
+
+test('channel director produce passes excludedTitles so it never reverts to an already-produced title', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'director-dedup-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const hindiChannel = channel({ id: 'hindi-psych', language: 'hi', contentPillars: ['emotional intelligence'] });
+  const store = new ChannelStore({ rootDir: root }); await store.init(); await store.putChannel('acct-a', hindiChannel);
+  const ts = new Date().toISOString();
+  await store.putIdea('acct-a', {
+    id: 'idea-existing', channelId: hindiChannel.id, title: 'रात में अकेलापन ज़्यादा क्यों लगता है?',
+    hookFormula: 'information_gap', spokenHook: 'रात में अकेलापन बढ़ जाता है।',
+    narrativeArc: 'शुरुआत, वजह और हल।', contentPillar: 'emotional intelligence',
+    retentionScore: 85, titleScore: 83, status: 'ready', videoId: 'vid_done', youtubeVideoId: null,
+    publishAt: null, error: null, createdAt: ts, updatedAt: ts,
+  });
+  await store.putIdea('acct-a', {
+    id: 'idea-next', channelId: hindiChannel.id, title: 'दिन में ठीक, रात में मन भारी क्यों?',
+    hookFormula: 'paradox_reveal', spokenHook: 'शाम के बाद दिमाग खाली जगह भरता है।',
+    narrativeArc: 'कारण और 3 आसान कदम।', contentPillar: 'emotional intelligence',
+    retentionScore: 85, titleScore: 83,
+    titleCandidates: [
+      { text: 'रात में अकेलापन ज़्यादा क्यों लगता है?', angle: 'acute_pain_point', score: 90, selected: false },
+      { text: 'दिन में ठीक, रात में मन भारी क्यों?', angle: 'paradox_reveal', score: 83, selected: true },
+    ],
+    status: 'draft', videoId: null, youtubeVideoId: null, publishAt: null, error: null, createdAt: ts, updatedAt: ts,
+  });
+  const videoService = { create: async () => ({ job: { id: 'vid_new_unique', status: 'queued' }, reused: false }) };
+  const result = await new ChannelDirectorService({ store, videoService }).produce('acct-a', hindiChannel.id, 'idea-next');
+  assert.notEqual(result.idea.title, 'रात में अकेलापन ज़्यादा क्यों लगता है?');
+  assert.equal(result.idea.title, 'दिन में ठीक, रात में मन भारी क्यों?');
+});
+
+test('YouTube publishIdea preserves Hindi hashtags, tags Shorts, compresses >2MB thumbnails to JPEG, and surfaces thumbnail errors', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'yt-pub-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const videoPath = path.join(root, 'short.mp4');
+  const thumbPath = path.join(root, 'big-thumb.png');
+  await fs.writeFile(videoPath, 'fake-mp4-data');
+  // Create a noisy >1.9MB uncompressed/complex PNG to trigger JPEG optimization
+  const rawPixels = crypto.randomBytes(1280 * 720 * 3);
+  await sharp(rawPixels, { raw: { width: 1280, height: 720, channels: 3 } }).png({ compressionLevel: 0 }).toFile(thumbPath);
+
+  const env = {
+    YOUTUBE_CLIENT_ID: 'client', YOUTUBE_CLIENT_SECRET: 'secret',
+    YOUTUBE_REDIRECT_URI: 'https://video.example.com/oauth/youtube/callback',
+    YOUTUBE_OAUTH_STATE_SECRET: 's'.repeat(40), YOUTUBE_TOKEN_ENCRYPTION_KEY: 'e'.repeat(40),
+  };
+  let storedChannel = channel({ language: 'hi', niche: 'मनोविज्ञान और व्यवहार', contentPillars: ['इमोशनल समझ'] });
+  let storedIdea = {
+    id: 'idea-hi-short', channelId: storedChannel.id, title: 'गुस्से के 10 सेकंड', format: 'shorts',
+    hookFormula: 'information_gap', spokenHook: 'पहला झटका रोकें।', narrativeArc: '10 सेकंड की तकनीक।',
+    contentPillar: 'इमोशनल समझ', primaryKeyword: 'इमोशनल समझ',
+    retentionScore: 85, titleScore: 80, status: 'ready', videoId: 'vid_hi_1', youtubeVideoId: null,
+    publishAt: null, error: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  };
+  const store = {
+    getChannel: async () => storedChannel,
+    putChannel: async (_o, c) => { storedChannel = c; },
+    getIdea: async () => storedIdea,
+    putIdea: async (_o, i) => { storedIdea = i; },
+  };
+  const captured = {};
+  const fetchImpl = async (input, init = {}) => {
+    const url = String(input);
+    if (url.includes('oauth2.googleapis.com')) return new Response(JSON.stringify({ access_token: 'tok', refresh_token: 'ref', expires_in: 3600 }), { status: 200 });
+    if (url.includes('/youtube/v3/channels')) return new Response(JSON.stringify({ items: [{ id: 'UC_HI', snippet: { title: 'Hindi Mind' } }] }), { status: 200 });
+    if (url.includes('/upload/youtube/v3/videos?uploadType=resumable')) {
+      captured.metadata = JSON.parse(init.body);
+      return new Response(null, { status: 200, headers: { location: 'https://upload.example/resumable-1' } });
+    }
+    if (url === 'https://upload.example/resumable-1') return new Response(JSON.stringify({ id: 'yt_vid_999' }), { status: 200 });
+    if (url.includes('/thumbnails/set')) {
+      captured.thumbContentType = init.headers['Content-Type'];
+      captured.thumbBytes = Number(init.headers['Content-Length']);
+      return new Response('thumbnail quota error', { status: 403 });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  };
+  const videoService = {
+    download: async () => videoPath,
+    thumbnail: async () => thumbPath,
+  };
+  const publisher = new YouTubePublisherService({ store, videoService, env, fetchImpl });
+  const auth = new URL(await publisher.authorizationUrl('acct-a', storedChannel.id));
+  await publisher.handleCallback({ code: 'abc', state: auth.searchParams.get('state') });
+  const out = await publisher.publishIdea('acct-a', storedChannel.id, storedIdea.id);
+
+  assert.equal(out.youtubeVideoId, 'yt_vid_999');
+  assert.match(captured.metadata.snippet.description, /#इमोशनलसमझ/);
+  assert.match(captured.metadata.snippet.description, /#Shorts/);
+  assert.equal(captured.metadata.snippet.defaultAudioLanguage, 'hi');
+  assert.equal(captured.thumbContentType, 'image/jpeg');
+  assert.ok(captured.thumbBytes <= 1_950_000);
+  assert.match(out.thumbnailWarning || '', /403/);
+  assert.match(storedIdea.error || '', /403/);
 });

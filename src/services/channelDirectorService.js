@@ -115,10 +115,12 @@ ${scriptContract}`;
         typeof this.store.listIdeas === 'function' ? this.store.listIdeas(ownerId, channelId) : [],
         typeof this.store.listPerformance === 'function' ? this.store.listPerformance(ownerId, channelId, { limit: 100 }) : [],
       ]);
+      const otherIdeas = history.filter((item) => item.id !== idea.id);
       const performanceSummary = summarizeChannelPerformance(performance, history);
       idea = selectOptimalPackaging(idea, {
         performanceSummary,
-        recentIdeas: history.filter((item) => item.id !== idea.id),
+        recentIdeas: otherIdeas,
+        excludedTitles: otherIdeas.map((item) => item.title).filter(Boolean),
         isMeditation: isMeditationChannel(channel),
       });
     }

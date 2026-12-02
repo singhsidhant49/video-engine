@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
+import sharp from 'sharp';
 
 const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
@@ -240,14 +241,35 @@ export class YouTubePublisherService {
         : null;
       const future = idea.publishAt && new Date(idea.publishAt).getTime() > Date.now() + 60_000;
       const privacy = future ? 'private' : channel.automation.publishPrivacy;
+      const cleanHashtag = (value) => String(value || '').replace(/[^\p{L}\p{M}\p{N}_]+/gu, '');
+      const pillarTag = cleanHashtag(idea.contentPillar);
+      const nicheTag = cleanHashtag(channel.niche);
+      const isShorts = idea.format === 'shorts';
+      const fallbackTags = [
+        pillarTag ? `#${pillarTag}` : '',
+        nicheTag ? `#${nicheTag}` : '',
+        isShorts ? '#Shorts' : '#YouTube',
+      ].filter(Boolean).join(' ');
+      let descriptionText = String(videoPackage?.description || `${idea.primaryKeyword}: ${idea.spokenHook}\n\n${idea.narrativeArc}\n\nABOUT THIS CHANNEL:\n${channel.name} creates ${channel.niche} videos for ${channel.targetAudience}.\n\n${fallbackTags}`);
+      if (isShorts && !/#shorts\b/i.test(descriptionText)) {
+        descriptionText = `${descriptionText}\n\n#Shorts`;
+      }
+      const tags = [...new Set([
+        ...(isShorts ? ['Shorts'] : []),
+        channel.niche,
+        idea.contentPillar,
+        ...(channel.contentPillars || []),
+      ].map((tag) => String(tag || '').trim().slice(0, 30)).filter(Boolean))].slice(0, 15);
       const metadata = {
-      snippet: {
-        title: idea.title.slice(0, 100),
-        description: String(videoPackage?.description || `${idea.primaryKeyword}: ${idea.spokenHook}\n\n${idea.narrativeArc}\n\nABOUT THIS CHANNEL:\n${channel.name} creates ${channel.niche} videos for ${channel.targetAudience}.\n\n#${idea.contentPillar.replace(/\W+/g, '')} #${channel.niche.replace(/\W+/g, '')} #YouTube`).slice(0, 5_000),
-        tags: [...new Set([channel.niche, idea.contentPillar, ...channel.contentPillars])].map((tag) => tag.slice(0, 30)).slice(0, 15),
-        categoryId: '27', defaultLanguage: channel.language,
-      },
-      status: { privacyStatus: privacy, selfDeclaredMadeForKids: false, ...(future ? { publishAt: idea.publishAt } : {}) },
+        snippet: {
+          title: idea.title.slice(0, 100),
+          description: descriptionText.slice(0, 5_000),
+          tags,
+          categoryId: String(channel.youtube?.categoryId || '27'),
+          defaultLanguage: channel.language,
+          defaultAudioLanguage: channel.language,
+        },
+        status: { privacyStatus: privacy, selfDeclaredMadeForKids: false, ...(future ? { publishAt: idea.publishAt } : {}) },
       };
       const initiate = await this.fetch(`${YOUTUBE_UPLOAD}/videos?uploadType=resumable&part=snippet,status`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Length': String(stat.size), 'X-Upload-Content-Type': 'video/mp4' }, body: JSON.stringify(metadata), signal: AbortSignal.timeout(30_000) });
       const uploadUrl = initiate.headers.get('location');
@@ -255,13 +277,42 @@ export class YouTubePublisherService {
       const upload = await this.fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Length': String(stat.size), 'Content-Type': 'video/mp4' }, body: fs.createReadStream(videoPath), duplex: 'half', signal: AbortSignal.timeout(Number(this.env.YOUTUBE_UPLOAD_TIMEOUT_MS || 3_600_000)) });
       if (!upload.ok) throw serviceError(502, 'YOUTUBE_UPLOAD_FAILED', `YouTube video upload failed (${upload.status})`);
       const uploaded = await upload.json();
+      let thumbnailWarning = null;
       try {
-        const thumbnailPath = await this.videoService.thumbnail(ownerId, idea.videoId); const thumbStat = await fsPromises.stat(thumbnailPath);
-        await this.fetch(`${YOUTUBE_UPLOAD}/thumbnails/set?videoId=${encodeURIComponent(uploaded.id)}&uploadType=media`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'image/png', 'Content-Length': String(thumbStat.size) }, body: fs.createReadStream(thumbnailPath), duplex: 'half', signal: AbortSignal.timeout(120_000) });
-      } catch (error) { console.warn(`YouTube thumbnail upload skipped: ${error.message}`); }
-      const updated = { ...publishing, status: 'published', youtubeVideoId: uploaded.id, error: null, updatedAt: new Date().toISOString() };
+        const thumbnailPath = await this.videoService.thumbnail(ownerId, idea.videoId);
+        let thumbBuffer = await fsPromises.readFile(thumbnailPath);
+        let thumbMime = /\.jpe?g$/i.test(thumbnailPath) ? 'image/jpeg' : 'image/png';
+        // YouTube enforces a strict 2 MB limit on thumbnails/set uploads.
+        if (thumbBuffer.byteLength > 1_900_000 || thumbMime !== 'image/jpeg') {
+          let quality = 90;
+          let jpegBuffer = await sharp(thumbBuffer).jpeg({ quality, mozjpeg: true }).toBuffer();
+          if (jpegBuffer.byteLength > 1_950_000) {
+            quality = 78;
+            jpegBuffer = await sharp(thumbBuffer).jpeg({ quality, mozjpeg: true }).toBuffer();
+          }
+          if (jpegBuffer.byteLength <= 1_950_000 || thumbBuffer.byteLength > 1_950_000) {
+            thumbBuffer = jpegBuffer;
+            thumbMime = 'image/jpeg';
+          }
+        }
+        const thumbRes = await this.fetch(`${YOUTUBE_UPLOAD}/thumbnails/set?videoId=${encodeURIComponent(uploaded.id)}&uploadType=media`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': thumbMime, 'Content-Length': String(thumbBuffer.byteLength) },
+          body: thumbBuffer,
+          signal: AbortSignal.timeout(120_000),
+        });
+        if (!thumbRes.ok) {
+          const detail = await thumbRes.text().catch(() => '');
+          thumbnailWarning = `YouTube thumbnail upload failed (${thumbRes.status})${detail ? `: ${detail.slice(0, 180)}` : ''}`;
+          console.warn(thumbnailWarning);
+        }
+      } catch (error) {
+        thumbnailWarning = `YouTube thumbnail upload skipped: ${error.message}`;
+        console.warn(thumbnailWarning);
+      }
+      const updated = { ...publishing, status: 'published', youtubeVideoId: uploaded.id, error: thumbnailWarning, updatedAt: new Date().toISOString() };
       await this.store.putIdea(ownerId, updated);
-      return { youtubeVideoId: uploaded.id, url: `https://www.youtube.com/watch?v=${uploaded.id}`, scheduled: Boolean(future), reused: false };
+      return { youtubeVideoId: uploaded.id, url: `https://www.youtube.com/watch?v=${uploaded.id}`, scheduled: Boolean(future), reused: false, ...(thumbnailWarning ? { thumbnailWarning } : {}) };
     } catch (error) {
       await this.store.putIdea(ownerId, { ...publishing, status: 'publish_failed', error: String(error.message || error).slice(0, 2_000), updatedAt: new Date().toISOString() }).catch(() => {});
       throw error;

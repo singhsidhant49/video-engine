@@ -579,7 +579,7 @@ export async function createFacelessVideo({
 
         if (actualSec < durationBudget.allowedMinDuration && attempt < 3 && !audioFile) {
           console.log(`\n⚠️ Actual narration (${actualSec.toFixed(1)}s) is below target minimum (${durationBudget.allowedMinDuration.toFixed(1)}s).`);
-          if (attempt === 0) {
+          if (attempt === 0 || (attempt === 1 && expansionPasses === 0)) {
             if (narrationProfile.meditation) {
               console.log('   Re-synthesizing meditation audio with pause calibration...');
               continue;
@@ -1544,6 +1544,7 @@ export async function createFacelessVideo({
                 channelProfile,
               });
               await save('package.json', videoPackage);
+              await save('packaging.json', videoPackage);
               const primaryThumb = videoPackage.thumbnails?.[0];
               if (primaryThumb?.thumbnailText) {
                 console.log(`   🎯 Planned thumbnail hook: "${primaryThumb.thumbnailText}" (${primaryThumb.emotion || 'curiosity'})`);

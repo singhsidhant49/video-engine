@@ -613,3 +613,29 @@ test('timeline QC retry restarts only the stage capable of repairing its failure
   }), 'assets');
   assert.equal(resumeStageForTimelineQc(null), 'timeline');
 });
+
+test('failed video jobs preserve sanitized actionable error causes instead of hiding them', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'video-api-errors-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const rendersDir = path.join(root, 'renders');
+  await fs.mkdir(rendersDir, { recursive: true });
+  let nextErr = new Error('EncodingError: The source image cannot be decoded at /app/renders/runs/secret/scene.mp4');
+  const service = new VideoJobService({
+    store: new FileJobStore(path.join(root, 'api')),
+    generator: async () => { throw nextErr; },
+    rendersDir,
+  });
+  await service.init();
+  const created1 = await service.create('account-a', CreateVideoRequestSchema.parse({ prompt: 'Trigger decode error' }));
+  const failed1 = await waitFor(() => service.get('account-a', created1.job.id), (job) => job.status === 'failed');
+  assert.equal(failed1.error.code, 'RENDER_MEDIA_DECODE_FAILED');
+  assert.match(failed1.error.message, /decode/i);
+
+  nextErr = new Error('Unexpected pipeline failure at /app/renders/runs/vid_1/file.txt?key=secret123');
+  const created2 = await service.create('account-a', CreateVideoRequestSchema.parse({ prompt: 'Trigger sanitized generic error' }));
+  const failed2 = await waitFor(() => service.get('account-a', created2.job.id), (job) => job.status === 'failed');
+  assert.equal(failed2.error.code, 'GENERATION_FAILED');
+  assert.equal(failed2.error.message.includes('secret123'), false);
+  assert.equal(failed2.error.message.includes('/app/renders'), false);
+  assert.match(failed2.error.message, /Unexpected pipeline failure/);
+});
