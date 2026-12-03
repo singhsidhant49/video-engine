@@ -210,12 +210,15 @@ function scoredCandidates(pool, memory, usedIdentities) {
  * materialization budget. Search metadata can look excellent even when every
  * URL returned by one provider is hotlink-blocked or not an image.
  */
-export function buildMaterializationQueue(ranked, maxAttempts = 10) {
+export function buildMaterializationQueue(ranked, maxAttempts = 10, { preferVideo = false } = {}) {
   const parsedLimit = Number(maxAttempts);
   const attemptLimit = Number.isFinite(parsedLimit)
     ? Math.max(1, Math.min(50, Math.floor(parsedLimit)))
     : 10;
-  const viable = ranked.filter(acceptable);
+  const rawViable = ranked.filter(acceptable);
+  const viable = preferVideo
+    ? [...rawViable].sort((a, b) => Number(b.candidate.type === 'video') - Number(a.candidate.type === 'video'))
+    : rawViable;
   const queue = viable.slice(0, Math.min(4, attemptLimit));
   const represented = new Set(queue.map((item) => item.candidate.providerId));
 
@@ -673,7 +676,7 @@ export async function directAssets(plan, specs, {
       primary: maxPrimaryAttempts,
       emergency: maxEmergencyAttempts,
     } = resolveMaterializationAttemptLimits();
-    const viable = buildMaterializationQueue(ranked, maxPrimaryAttempts);
+    const viable = buildMaterializationQueue(ranked, maxPrimaryAttempts, { preferVideo });
     const materialized = [];
     const materializationRejects = [];
     for (let index = 0; index < viable.length; index++) {
@@ -732,11 +735,12 @@ export async function directAssets(plan, specs, {
       }
     }
 
-    if (!materialized.length) {
+    const hasApprovedVideoAfterEmergency = materialized.some((item) => item.candidate.type === 'video');
+    if (!materialized.length || (preferVideo && !hasApprovedVideoAfterEmergency)) {
       const fallbackQuery = context.targetSubject.join(' ') || request.concept;
 
-      // Step 5a: If video candidates failed Gate 2, query simplified video queries first
-      const isVideoPreferred = request.preferredSource === 'video' || request.preferredMediaType === 'video' || request.nativeMotionRequired;
+      // Step 5a: If video candidates failed Gate 2 or photo-run breaking needs motion, query simplified video queries first
+      const isVideoPreferred = preferVideo || request.preferredSource === 'video' || request.preferredMediaType === 'video' || request.nativeMotionRequired;
       if (isVideoPreferred) {
         const simplifiedVideoQueries = [
           context.targetSubject.slice(0, 3).join(' '),
@@ -776,7 +780,7 @@ export async function directAssets(plan, specs, {
                 }
               }
             }
-            if (materialized.length) break;
+            if (materialized.some((m) => m.candidate.type === 'video')) break;
           } catch {}
         }
       }

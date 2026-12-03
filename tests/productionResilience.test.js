@@ -4,6 +4,8 @@ import { buildPixelGroundingClasses } from '../src/assets/visualInspectionServic
 import { buildSameSceneContinuationPrompt, buildSemanticRecoveryPrompt, findApprovedSameSceneContinuation, recoverUnresolvedAiShotsFromSameScene, resolveAiAssetMasterSeed } from '../src/pipeline/aiAssetDirector.js';
 import { parseReplicateRateLimitInterval } from '../src/services/replicateService.js';
 import { isAutomaticallyRetryableFailure, resolveVideoJobTimeoutMs, resumeStageForFailure } from '../src/server/videoJobService.js';
+import { buildMaterializationQueue } from '../src/pipeline/assetDirector.js';
+import { runTimelineQc } from '../src/qc/timelineQc.js';
 
 test('stick-figure validation never treats the selected visual style as a negative class', () => {
   const result = buildPixelGroundingClasses({
@@ -103,4 +105,62 @@ test('a caption alignment QC failure is automatically retryable from alignment',
   const failure = { code: 'TIMELINE_QC_FAILED', resumeFrom: 'alignment', stage: 'Building the edit...' };
   assert.equal(isAutomaticallyRetryableFailure(failure), true);
   assert.equal(resumeStageForFailure(failure), 'alignment');
+});
+
+test('asset and timeline QC failures like content-profile-photo-run are automatically retryable from assets', () => {
+  const failure = { code: 'TIMELINE_QC_FAILED', resumeFrom: 'assets', stage: 'Building the edit...' };
+  assert.equal(isAutomaticallyRetryableFailure(failure), true);
+  assert.equal(resumeStageForFailure(failure), 'assets');
+});
+
+test('buildMaterializationQueue prioritizes video candidates ahead of images when breaking photo runs', () => {
+  const ranked = [
+    { candidate: { id: 'img-1', type: 'image', providerId: 'pexels-photo' }, score: { qualityRank: 3 } },
+    { candidate: { id: 'img-2', type: 'image', providerId: 'pixabay-photo' }, score: { qualityRank: 3 } },
+    { candidate: { id: 'vid-1', type: 'video', providerId: 'pexels-video' }, score: { qualityRank: 2 } },
+    { candidate: { id: 'vid-2', type: 'video', providerId: 'pixabay-video' }, score: { qualityRank: 2 } },
+  ];
+  const queue = buildMaterializationQueue(ranked, 3, { preferVideo: true });
+  assert.equal(queue[0].candidate.type, 'video');
+  assert.equal(queue[1].candidate.type, 'video');
+});
+
+test('stock explainers with sufficient video coverage warn instead of failing a 12-photo stretch', () => {
+  const fps = 30;
+  const shotFrames = 150;
+  const shots = Array.from({ length: 24 }, (_, index) => {
+    const isVideo = index >= 12;
+    return {
+      id: `exp-${index}`,
+      storyboardShotId: `exp-${index}`,
+      sceneId: 'scene-exp',
+      sectionId: 'sec-1',
+      from: index * shotFrames,
+      durationInFrames: shotFrames,
+      family: isVideo ? 'media' : 'image',
+      asset: { type: isVideo ? 'video' : 'image', src: `asset-${index}.${isVideo ? 'mp4' : 'jpg'}` },
+      enter: { type: index > 0 && index <= 4 ? 'dissolve' : 'cut', frames: index > 0 && index <= 4 ? 12 : 0 },
+      transitionPolicy: index > 0 && index <= 4 ? 'SHORT_DISSOLVE' : 'CUT',
+      presentation: { layout: 'image:full' },
+    };
+  });
+  const timeline = {
+    fps,
+    imageSource: 'stock',
+    durationInFrames: shots.length * shotFrames,
+    style: 'cinematic_dark',
+    visualMode: 'MEDIA_EDITORIAL',
+    productionProfile: {
+      contentType: 'explainer',
+      imageSource: 'stock',
+      pacing: { mode: 'balanced', minimumShotSeconds: 4, maximumCutsPer10Seconds: 4, targetAverageShotSeconds: 5 },
+    },
+    clips: [{ id: 'scene-exp', sceneId: 'scene-exp', from: 0, durationInFrames: shots.length * shotFrames, shots }],
+    realizedShots: shots,
+  };
+  const qc = runTimelineQc(timeline, { publishMode: 'PRODUCTION_RENDER' });
+  const photoRun = qc.checks.find((c) => c.id === 'content-profile-photo-run');
+  assert.equal(photoRun.ok, false);
+  assert.equal(photoRun.severity, 'warn');
+  assert.equal(qc.ok, true);
 });

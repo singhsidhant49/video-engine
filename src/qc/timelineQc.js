@@ -205,10 +205,15 @@ export function runTimelineQc(timeline, { plan, narration, assetReport, realizat
       `${contentVisualProfile.id}: video ${(videoShare * 100).toFixed(0)}% (minimum ${(contentVisualProfile.minVideoShare * 100).toFixed(0)}%)`);
     add('content-profile-structured-share', mediaOnly || structuredShare + 0.001 >= contentVisualProfile.minStructuredShare, 'error',
       `${contentVisualProfile.id}: structured ${(structuredShare * 100).toFixed(0)}% (minimum ${(contentVisualProfile.minStructuredShare * 100).toFixed(0)}%)`);
-    // Archive-led documentaries may legitimately contain long photo runs when
-    // providers have no publishable footage. Keep that risk visible without
-    // blocking profiles that do not require native-motion video.
-    const photoRunSeverity = contentVisualProfile.minVideoShare > 0 ? 'error' : 'warn';
+    // Archive-led documentaries and stock-heavy explainers that already satisfy
+    // minVideoShare can still hit brief runs of 11-14 photos when consecutive
+    // narrative beats only yield usable still photos. Warn cleanly in that narrow
+    // band instead of aborting an otherwise strong render; fail only when total
+    // video coverage fell short or the photo run becomes an unrecovered slideshow.
+    const meetsVideoTarget = videoShare + 0.001 >= contentVisualProfile.minVideoShare;
+    const hardPhotoRunCeiling = isStockWorkflow && meetsVideoTarget ? Math.max(photoRunLimit + 4, 15) : photoRunLimit;
+    const photoRunError = diagnostics.consecutivePhotoCount > hardPhotoRunCeiling;
+    const photoRunSeverity = contentVisualProfile.minVideoShare > 0 && photoRunError ? 'error' : 'warn';
     add('content-profile-photo-run', !excessivePhotoRun, photoRunSeverity,
       `${contentVisualProfile.id}: longest photo run ${diagnostics.consecutivePhotoCount} (maximum ${photoRunLimit}; ${photoRunSeverity === 'warn' ? 'editorial warning' : 'required video coverage'})`);
   }

@@ -213,7 +213,7 @@ export function isAutomaticallyRetryableFailure(failure, originalError = null) {
   if (NON_RETRYABLE_CODES.has(failure?.code)) return false;
   const message = String(originalError?.message || failure?.message || '');
   if (/authentication failed|unauthorized|invalid api key|invalid token|credit balance ran out|credits exhausted|insufficient[_ ]funds|payment required|not configured/i.test(message)) return false;
-  if (failure?.code === 'TIMELINE_QC_FAILED') return failure?.resumeFrom === 'alignment';
+  if (failure?.code === 'TIMELINE_QC_FAILED') return ['alignment', 'audio', 'assets', 'timeline'].includes(failure?.resumeFrom);
   return AUTOMATIC_RETRY_CODES.has(failure?.code);
 }
 
