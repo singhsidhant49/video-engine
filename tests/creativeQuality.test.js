@@ -397,4 +397,17 @@ test('thumbnail contradiction detection, subjectless Hindi rejection, speech-bub
     primaryKeyword: 'झूठ पहचानने के संकेत',
   });
   assert.ok(tags.every((t) => !/CreatePublishable/i.test(t)));
+
+  // 7. Clean SEO descriptions exclude internal audit boilerplate and include #Shorts + complete sentences
+  const hindiShortPkg = generateVideoPackage({
+    title: 'आँखों से झूठ पकड़ना क्यों काम नहीं करता',
+    format: 'shorts',
+    language: 'hi',
+    script: 'अगर आप सोचते हैं कि झूठा इंसान आँखें चुराता है, तो आप गलत हैं। असली संकेत शब्दों और कहानी की डिटेल में छिपा होता है।',
+    scenes: [{ id: 's1', narration: 'अगर आप सोचते हैं कि झूठा इंसान आँखें चुराता है, तो आप गलत हैं।' }],
+  }, { fps: 30, clips: [{ id: 'c1', sceneId: 's1', from: 0 }] }, { format: 'shorts' });
+  assert.doesNotMatch(hindiShortPkg.description, /No externally verified claim sources|human fact-checking/i);
+  assert.match(hindiShortPkg.description, /#Shorts/);
+  assert.doesNotMatch(hindiShortPkg.description, /\.\.\.\s*\n/);
+  assert.equal(hindiShortPkg.chapters[0].title, 'शुरुआत');
 });

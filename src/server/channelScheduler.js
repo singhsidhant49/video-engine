@@ -223,6 +223,17 @@ export class ChannelScheduler {
   }
 
   async #markScheduleFailure(ownerId, channel, at, error) {
+    if (error?.code === 'OWNER_QUEUE_LIMIT_EXCEEDED' || error?.code === 'CHANNEL_QUEUE_LIMIT_EXCEEDED') {
+      channel.automation = {
+        ...channel.automation,
+        lastError: String(error.message || error).slice(0, 1_000),
+        retrySlotAt: channel.automation.retrySlotAt || channel.automation.lastScheduledAt || at.toISOString(),
+        nextRetryAt: new Date(at.getTime() + 120_000).toISOString(),
+      };
+      channel.updatedAt = at.toISOString();
+      await this.store.putChannel(ownerId, channel).catch(() => {});
+      return;
+    }
     const failures = Math.min(20, Number(channel.automation.consecutiveFailures || 0) + 1);
     const canRetry = failures < 5;
     const delayMs = Math.min(6 * 60 * 60_000, 30_000 * (2 ** (failures - 1)));

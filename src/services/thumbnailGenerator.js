@@ -187,9 +187,14 @@ export function generateVideoPackage(plan, timeline, options = {}) {
     if (!startsSection) return;
     const sceneStartSec = Number.isFinite(scene.from) ? scene.from / fps : 0;
     let chapterTitle = authored.data?.title || authored.text?.headline || authored.title || '';
-    if (index === 0) chapterTitle = 'Hook & Introduction';
-    else if (!chapterTitle && authored.narration) chapterTitle = authored.narration.split(/[.!?]/)[0].split(/\s+/).slice(0, 7).join(' ');
-    if (!chapterTitle) chapterTitle = `Section ${chapters.length + 1}`;
+    if (index === 0) {
+      chapterTitle = meditation
+        ? (isHindi ? 'शुरुआत और गहरी साँस' : 'Arrival & Breath')
+        : (isHindi ? 'शुरुआत' : 'Introduction');
+    } else if (!chapterTitle && authored.narration) {
+      chapterTitle = authored.narration.split(/[.!?।]/)[0].split(/\s+/).slice(0, 7).join(' ');
+    }
+    if (!chapterTitle) chapterTitle = isHindi ? `अध्याय ${chapters.length + 1}` : `Section ${chapters.length + 1}`;
 
     chapters.push({
       time: formatTimestamp(sceneStartSec),
@@ -218,19 +223,43 @@ export function generateVideoPackage(plan, timeline, options = {}) {
     })
     .filter(Boolean);
 
-  // 4. Formatted Description
-  const description = [
-    `${metadata.primaryKeyword ? `${metadata.primaryKeyword}: ` : ''}${title}\n`,
-    `${plan.script ? plan.script.slice(0, 180) + '...' : ''}\n`,
-    '⏱️ CHAPTERS:',
-    chapters.map((c) => `${c.time} - ${c.title}`).join('\n'),
-    '\n🔍 SOURCES & EVIDENCE:',
-    evidenceSources.length
-      ? evidenceSources.map((e) => `- ${e.name || e.claim || e.speaker}: ${e.reference || e.source || ''}`).join('\n')
-      : '- No externally verified claim sources were recorded for this run.',
-    evidenceSources.length ? '\nSources are recorded for editorial review; automated citation presence is not a substitute for human fact-checking.' : '',
-    `\n${hashtags.join(' ')}`,
-  ].join('\n');
+  // 4. Clean viewer-facing SEO description (never cut mid-word or leak debug disclaimers)
+  const sentences = String(plan.script || '')
+    .split(/(?<=[.!?।])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let openingSummary = '';
+  for (const sentence of sentences) {
+    if (openingSummary && (openingSummary.length + sentence.length + 1) > 280) break;
+    openingSummary = openingSummary ? `${openingSummary} ${sentence}` : sentence;
+    if (openingSummary.length >= 120) break;
+  }
+  if (!openingSummary && plan.script) {
+    openingSummary = String(plan.script).trim().slice(0, 220).replace(/\s+\S*$/, '');
+  }
+
+  const finalHashtags = format === 'shorts' && !hashtags.some((tag) => /^#shorts$/i.test(tag))
+    ? ['#Shorts', ...hashtags].slice(0, 5)
+    : hashtags;
+  const ctaLine = meditation
+    ? (isHindi ? 'हर दिन शांत ध्यान और सुकून के लिए चैनल को सब्सक्राइब करें।' : 'Subscribe for calming daily guided meditations, sleep journeys, and affirmations.')
+    : (isHindi ? 'अगर यह वीडियो उपयोगी लगा तो लाइक करें और ऐसे ही नए वीडियो के लिए सब्सक्राइब करें।' : 'If this breakdown helped you see things clearly, hit like and subscribe for weekly deep dives.');
+
+  const descriptionParts = [
+    metadata.primaryKeyword ? `${title}\n${metadata.primaryKeyword}` : title,
+    openingSummary,
+    ...(format !== 'shorts' && chapters.length >= 2
+      ? ['', '⏱️ CHAPTERS:', chapters.map((c) => `${c.time} - ${c.title}`).join('\n')]
+      : []),
+    ...(evidenceSources.length
+      ? ['', '🔍 SOURCES & REFERENCES:', evidenceSources.map((e) => `- ${e.name || e.claim || e.speaker}: ${e.reference || e.source || ''}`).join('\n')]
+      : []),
+    '',
+    ctaLine,
+    finalHashtags.join(' '),
+  ].filter((part) => part !== null && part !== undefined && part !== false);
+
+  const description = descriptionParts.join('\n').trim();
 
   return {
     title,

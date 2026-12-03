@@ -254,18 +254,30 @@ export class YouTubePublisherService {
       if (isShorts && !/#shorts\b/i.test(descriptionText)) {
         descriptionText = `${descriptionText}\n\n#Shorts`;
       }
-      const tags = [...new Set([
+      const rawTags = [...new Set([
         ...(isShorts ? ['Shorts'] : []),
         channel.niche,
         idea.contentPillar,
         ...(channel.contentPillars || []),
       ].map((tag) => String(tag || '').trim().slice(0, 30)).filter(Boolean))].slice(0, 15);
+      // Enforce YouTube Data API ~500-char cumulative tag limit so uploads never fail with invalidTags
+      const tags = [];
+      let tagCharBudget = 0;
+      for (const t of rawTags) {
+        const added = t.length + (tags.length > 0 ? 1 : 0);
+        if (tagCharBudget + added > 450) break;
+        tags.push(t);
+        tagCharBudget += added;
+      }
+      const inferredCategory = /\b(tech|software|ai|coding|science|space|physics|engineering)\b/i.test(`${channel.niche} ${idea.contentPillar}`)
+        ? '28'
+        : (/\b(meditat|sleep|mindful|relax|affirmation|calm)\b/i.test(`${channel.niche} ${idea.contentPillar}`) ? '22' : '27');
       const metadata = {
         snippet: {
           title: idea.title.slice(0, 100),
           description: descriptionText.slice(0, 5_000),
           tags,
-          categoryId: String(channel.youtube?.categoryId || '27'),
+          categoryId: String(channel.youtube?.categoryId || inferredCategory),
           defaultLanguage: channel.language,
           defaultAudioLanguage: channel.language,
         },

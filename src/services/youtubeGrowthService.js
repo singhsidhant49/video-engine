@@ -263,9 +263,13 @@ const ageDays = (value) => {
 async function researchCurrentYouTubeMarket(channel) {
   const apiKey = String(process.env.BRAVE_SEARCH_KEY || '').trim();
   if (!apiKey) return [];
+  const isHindi = normalizeLanguageCode(channel.language) === 'hi';
+  const langCue = isHindi ? ' hindi' : '';
+  const pillarPair = (channel.contentPillars || []).slice(0, 2).join(' OR ');
   const queries = [
-    { type: 'niche', query: `site:youtube.com/watch OR site:youtube.com/shorts ${channel.niche} ${channel.contentPillars.slice(0, 5).join(' ')}` },
-    ...channel.competitors.slice(0, 4).map((competitor) => ({ type: 'competitor', competitor, query: `site:youtube.com/watch "${competitor}" ${channel.niche}` })),
+    { type: 'trending_niche', freshness: 'pm', query: `site:youtube.com/watch OR site:youtube.com/shorts ${channel.niche} ${pillarPair}${langCue}` },
+    { type: 'proven_evergreen', freshness: null, query: `site:youtube.com/watch ${channel.niche} ${(channel.contentPillars || [])[0] || ''}${langCue}` },
+    ...channel.competitors.slice(0, 3).map((competitor) => ({ type: 'competitor', freshness: 'pm', competitor, query: `site:youtube.com/watch "${competitor}" ${channel.niche}` })),
   ];
   const cacheKey = JSON.stringify(queries);
   const cached = researchCache.get(cacheKey);
@@ -273,7 +277,9 @@ async function researchCurrentYouTubeMarket(channel) {
   try {
     const attempts = await Promise.allSettled(queries.map(async (entry) => {
       const url = new URL('https://api.search.brave.com/res/v1/web/search');
-      url.search = new URLSearchParams({ q: entry.query, count: entry.type === 'competitor' ? '8' : '15', safesearch: 'moderate', freshness: 'pm' }).toString();
+      const params = { q: entry.query, count: entry.type === 'competitor' ? '8' : '15', safesearch: 'moderate' };
+      if (entry.freshness) params.freshness = entry.freshness;
+      url.search = new URLSearchParams(params).toString();
       const response = await fetch(url, { headers: { Accept: 'application/json', 'X-Subscription-Token': apiKey }, signal: AbortSignal.timeout(15_000) });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const body = await response.json();
@@ -314,7 +320,7 @@ async function researchCurrentYouTubeMarket(channel) {
 }
 
 function marketSignalsForIdea({ title, primaryKeyword, contentPillar }, results) {
-  const tokens = String(`${primaryKeyword} ${contentPillar}`).toLowerCase().match(/[a-z0-9]+/g)?.filter((token) => token.length > 3) || [];
+  const tokens = String(`${primaryKeyword} ${contentPillar}`).toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu)?.filter((token) => token.length > 2) || [];
   const matches = results.filter((result) => tokens.some((token) => result.title.toLowerCase().includes(token)));
   const similarTitles = results.filter((result) => titleSimilarity(title, result.title) >= 0.42);
   const dated = matches.map((result) => result.ageDays).filter(Number.isFinite);
@@ -888,7 +894,7 @@ Allowed hookFormula values: ${formulas}
 ${meditationRules}${hindiRules}
 
 IDEATION RULES:
-- Mix search-first and browse-first opportunities. Label an idea trending only when the supplied recent market evidence directly supports it, and cite the supporting URL in evidenceSource.
+- Mix search-first and browse-first opportunities. Prioritize topics where observed YouTube search/evergreen evidence shows active viewer demand or clear curiosity gaps, adapting proven high-interest patterns into fresh, differentiated angles rather than copying titles verbatim. Label an idea trending only when the supplied recent market evidence directly supports it, and cite the supporting URL in evidenceSource.
 - Match the channel archetype, authority level, production resources, primary goal, positioning, and differentiator. A new channel must not target only saturated head terms.
 - Treat competitor names only as research targets and differentiation context; never copy titles, scripts, branding, or unverified claims.
 - Rank each idea across audience demand, click potential, production feasibility, and niche fit. compositeScore is their integer total from 4-40.

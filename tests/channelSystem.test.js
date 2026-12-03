@@ -766,3 +766,24 @@ test('meditation channels repair legacy mistake/explainer drafts into serene gui
   assert.ok(generatedIdeas.some((item) => /Affirmations/i.test(item.title)), 'should include guided affirmation sessions');
   assert.ok(generatedIdeas.every((item) => !/Morning Morning/i.test(item.title)), 'should collapse duplicate Morning Morning wording');
 });
+
+test('scheduler treats queue backpressure as a short retry without locking out channels', async () => {
+  const due = channel({
+    id: 'multi-ch-1',
+    automation: { enabled: true, approvalMode: 'automatic', scheduleCron: '* * * * *', timezone: 'UTC', lastScheduledAt: null, consecutiveFailures: 0 },
+  });
+  let savedChannel = null;
+  const store = {
+    listAllChannels: async () => [{ ownerId: 'acct-a', channel: due }],
+    listIdeas: async () => [{ id: 'idea-q', channelId: due.id, status: 'approved', compositeScore: 35, publishAt: null }],
+    putChannel: async (_o, value) => { savedChannel = value; Object.assign(due, value); },
+    putIdea: async () => {},
+  };
+  const director = {
+    produce: async () => { throw Object.assign(new Error('Too many videos are already pending for this API account'), { status: 429, code: 'OWNER_QUEUE_LIMIT_EXCEEDED' }); },
+  };
+  const scheduler = new ChannelScheduler({ store, director, videoService: {} });
+  await scheduler.tick(new Date('2026-12-03T10:00:00.000Z'));
+  assert.equal(savedChannel.automation.consecutiveFailures, 0);
+  assert.ok(savedChannel.automation.nextRetryAt);
+});
