@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 
 import { conciseThumbnailText, scoreHookQuality, selectStrongestHook, splitThumbnailTextLines } from '../src/services/creativeQuality.js';
 import { strengthenPlanHook } from '../src/services/aiDirectorService.js';
-import { enhanceVideoPackageWithThumbnails, generateVideoPackage } from '../src/services/thumbnailGenerator.js';
-import { planThumbnailConcepts, sanitizeCuratedThumbnailText, validateThumbnailConcept } from '../src/services/thumbnailPlanner.js';
-import { buildThumbnailHeroPrompt } from '../src/services/thumbnailImageService.js';
+import { buildVideoHashtags, enhanceVideoPackageWithThumbnails, generateVideoPackage } from '../src/services/thumbnailGenerator.js';
+import { planThumbnailConcepts, sanitizeCuratedThumbnailText, sanitizeVisualConceptNoText, scoreThumbnailConcept, validateThumbnailConcept } from '../src/services/thumbnailPlanner.js';
+import { buildThumbnailHeroPrompt, generateThumbnailHeroImage } from '../src/services/thumbnailImageService.js';
 
 test('hook scoring rejects generic filler and selects concrete tension', () => {
   const generic = scoreHookQuality('Have you ever wondered about sleep?', { topic: 'sleep and memory' });
@@ -132,7 +132,8 @@ test('thumbnail planner creates high-CTR curiosity specs and validation rejects 
     title: 'Understanding The Psychology Of Overthinking',
     topic: 'Overthinking loops at night',
   });
-  assert.match(heroPrompt, /YOUR BRAIN WON'T STOP/);
+  assert.doesNotMatch(heroPrompt, /YOUR BRAIN WON'T STOP/);
+  assert.doesNotMatch(heroPrompt, /Understanding The Psychology Of Overthinking/);
   assert.match(heroPrompt, /wide-eyed exhausted person/);
   assert.match(heroPrompt, /zero baked-in text/i);
 
@@ -289,4 +290,111 @@ test('thumbnail planner creates high-CTR curiosity specs and validation rejects 
   }, { title: 'Why Startups Fail Early', language: 'en' });
   assert.equal(truncatedEnglish.valid, false);
   assert.ok(truncatedEnglish.issues.some((i) => i.code === 'thumbnail_dangling_phrase'));
+});
+
+test('thumbnail contradiction detection, subjectless Hindi rejection, speech-bubble stripping, multi-style scoring, and vision artifact regeneration', async () => {
+  // 1. Reject thumbnail text that directly contradicts a myth-busting title
+  const contradictingEyeHook = validateThumbnailConcept({
+    thumbnailText: 'आँखें झूठ नहीं बोलतीं',
+    visualConcept: 'Close-up two men in warm side light, dark left space',
+  }, {
+    title: 'आँखों से झूठ पकड़ना क्यों काम नहीं करता',
+    topic: 'झूठ पहचानने के संकेत',
+    language: 'hi',
+  });
+  assert.equal(contradictingEyeHook.valid, false);
+  assert.ok(contradictingEyeHook.issues.some((i) => i.code === 'thumbnail_contradicts_title'));
+
+  // 2. Reject subjectless ambiguous Hindi fragment
+  const subjectlessHindi = validateThumbnailConcept({
+    thumbnailText: 'दिल से क्यों लगती है?',
+    visualConcept: 'Young man awake in dark bedroom with phone glow',
+  }, { title: 'कुछ लोग हर चीज़ पर ज़्यादा सोचते क्यों हैं?', language: 'hi' });
+  assert.equal(subjectlessHindi.valid, false);
+  assert.ok(subjectlessHindi.issues.some((i) => i.code === 'thumbnail_awkward_hindi_phrasing'));
+
+  // 3. Strip speech bubble / text instructions before image generation so no baked gibberish renders
+  const cleanedVisual = sanitizeVisualConceptNoText('Man in bed at night with a faint speech bubble with a harsh comment (in Hindi) floating near his head, dramatic blue rim light');
+  assert.doesNotMatch(cleanedVisual, /speech bubble|in Hindi/i);
+  assert.match(cleanedVisual, /dramatic blue rim light/i);
+
+  // 4. Multi-style planning & 100-point rubric (>=85 accept, 70-84 improve, <70 regenerate)
+  const strongConcept = {
+    thumbnailStyle: 'comparison',
+    hook: 'आँखों की नहीं, कहानी की गलती पकड़ो',
+    thumbnailText: 'आँखें धोखा देती हैं',
+    visualConcept: 'Two men in tense amber side light, clean dark negative space left, sharp bokeh separation',
+    primarySubject: 'two expressive men in tense conversation',
+    emotion: 'suspicion and sharp realization',
+    composition: 'Subjects on right third, dark negative space left',
+    textMode: 'overlay',
+  };
+  const strongScore = scoreThumbnailConcept(strongConcept, {
+    title: 'आँखों से झूठ पकड़ना क्यों काम नहीं करता',
+    topic: 'झूठ पहचानने के संकेत',
+    language: 'hi',
+  });
+  assert.ok(strongScore.total >= 85 && strongScore.decision === 'accept', `Expected >=85 accept, got ${strongScore.total}`);
+
+  const weakScore = scoreThumbnailConcept(contradictingEyeHook ? {
+    thumbnailText: 'आँखें झूठ नहीं बोलतीं',
+    visualConcept: 'Close-up two men',
+    textMode: 'overlay',
+  } : {}, {
+    title: 'आँखों से झूठ पकड़ना क्यों काम नहीं करता',
+    language: 'hi',
+  });
+  assert.ok(weakScore.total < 70 && weakScore.decision === 'regenerate');
+
+  const multiStylePlan = await planThumbnailConcepts({
+    title: 'How Dopamine Traps Your Focus',
+    topic: 'Dopamine stimulation loop',
+    language: 'en',
+    llm: null,
+  });
+  const distinctStyles = new Set(multiStylePlan.map((c) => c.thumbnailStyle));
+  assert.ok(distinctStyles.size >= 2, 'Should vary thumbnail styles across concepts');
+
+  // 5. Vision artifact gate triggers clean regeneration when first image has baked text artifacts
+  const fs = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'thumb-art-'));
+  try {
+    const img1 = path.join(tmpDir, 'bad.png');
+    const img2 = path.join(tmpDir, 'clean.png');
+    await fs.writeFile(img1, Buffer.alloc(1500, 1));
+    await fs.writeFile(img2, Buffer.alloc(1500, 2));
+    let attempts = 0;
+    const heroResult = await generateThumbnailHeroImage({
+      concept: strongConcept,
+      title: 'How Dopamine Traps Your Focus',
+      topic: 'Dopamine stimulation loop',
+      niche: 'psychology',
+      runDir: tmpDir,
+      thumbnailSettings: { provider: 'replicate', model: 'black-forest-labs/flux-schnell' },
+      generateFlux: async () => {
+        attempts += 1;
+        return { localPath: attempts === 1 ? img1 : img2, model: 'black-forest-labs/flux-schnell', provider: 'replicate' };
+      },
+      inspectImage: async ({ filePath }) => ({
+        checked: true,
+        hasTextArtifacts: filePath === img1,
+        reason: filePath === img1 ? 'Baked-in letters visible' : '',
+      }),
+    });
+    assert.equal(attempts, 2);
+    assert.ok(heroResult?.path);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+
+  // 6. Hashtags ignore prompt wrapper instructions (#CreatePublishableYoutube leak regression)
+  const tags = buildVideoHashtags({
+    title: 'झूठे इंसान की असली पहचान',
+    topic: 'Create a complete, publishable YouTube Short titled "आँखों से झूठ पकड़ना क्यों काम नहीं करता" SCRIPT CONTRACT: ...',
+    niche: 'Psychology & Human Behavior',
+    primaryKeyword: 'झूठ पहचानने के संकेत',
+  });
+  assert.ok(tags.every((t) => !/CreatePublishable/i.test(t)));
 });

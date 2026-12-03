@@ -1571,6 +1571,7 @@ export async function createFacelessVideo({
                 customStylePrompt: effectiveImageSource === 'ai' ? effectiveCustomStylePrompt : '',
                 runDir,
                 seed: generationAttempt,
+                meditation: normalizedBrief?.creative?.contentType === 'meditation' || executionPlan?.style === 'meditation',
                 thumbnailSettings,
               });
               if (generatedHero?.dataUrl) {

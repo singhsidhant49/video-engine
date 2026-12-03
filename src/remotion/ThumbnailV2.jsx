@@ -11,8 +11,15 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
   const isVertical = height > width || packageData?.format === 'shorts';
   const concept = packageData?.thumbnails?.[conceptIndex] || {};
   const palette = concept.palette || {};
-  const accent = palette.accent || '#FFD43B';
-  const highlight = palette.highlight || accent;
+  const thumbnailStyle = String(concept.thumbnailStyle || concept.style || 'emotional').toLowerCase();
+  const isCalmMeditation = thumbnailStyle === 'calm_meditation';
+  const isComparison = thumbnailStyle === 'comparison';
+  const isIllustrated = thumbnailStyle === 'illustrated';
+  const isConceptual = thumbnailStyle === 'conceptual';
+  const isDocumentary = thumbnailStyle === 'cinematic_documentary';
+  const isMinimalist = thumbnailStyle === 'minimalist_bold';
+  const accent = isCalmMeditation ? (palette.accent || '#7DD3FC') : (palette.accent || '#FFD43B');
+  const highlight = isCalmMeditation ? (palette.highlight || '#FDE68A') : (palette.highlight || accent);
   const textColor = palette.text || '#FFFFFF';
   const background = palette.background || '#080C16';
   const textRight = !isVertical && concept.layout === 'text_right_subject_left';
@@ -21,19 +28,25 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
   const fallbackText = String(concept.primarySubject || concept.mainSubject || packageData?.title || 'STOP MISSING THIS').split(/\s+/).slice(0, 4).join(' ');
   const copy = overlayText || fallbackText;
   const hasIndic = /[\u0900-\u0D7F]/.test(copy);
-  const textLines = noText ? [] : splitThumbnailTextLines(copy, { maxLines: 3, maxWords: 7 });
+  const textLines = noText ? [] : splitThumbnailTextLines(copy, { maxLines: 3, maxWords: 5 });
   const longestLine = Math.max(...textLines.map((line) => line.length), 1);
   const lineCount = textLines.length || 1;
-  const maxTextWidth = isVertical ? Math.round(width * 0.86) : Math.round((width * 0.58) - 64);
-  const baseFontSize = isVertical
+  // Boost 9:16 text size significantly so vertical Shorts thumbs stay legible on mobile feeds
+  const maxTextWidth = isVertical ? Math.round(width * 0.88) : Math.round((width * 0.56) - 64);
+  const styleScaleMultiplier = isMinimalist ? 1.1 : isCalmMeditation ? 0.94 : 1.0;
+  const rawBaseFontSize = isVertical
     ? (hasIndic
-      ? (longestLine > 18 ? 78 : longestLine > 12 ? 96 : lineCount <= 2 ? 116 : 102)
-      : (longestLine > 16 ? 78 : longestLine > 11 ? 98 : 118))
+      ? (longestLine > 15 ? 102 : longestLine > 11 ? 124 : lineCount <= 2 ? 148 : 132)
+      : (longestLine > 15 ? 104 : longestLine > 11 ? 126 : 154))
     : (hasIndic
-      ? (longestLine > 20 ? 70 : longestLine > 14 ? 86 : lineCount <= 2 ? 104 : 92)
-      : (longestLine > 18 ? 72 : longestLine > 13 ? 88 : longestLine > 9 ? 104 : 118));
-  const widthCapSize = Math.floor(maxTextWidth / (Math.max(longestLine, 4) * (hasIndic ? 0.56 : 0.62)));
-  const fontSize = Math.max(46, Math.min(baseFontSize, widthCapSize));
+      ? (longestLine > 18 ? 76 : longestLine > 13 ? 92 : lineCount <= 2 ? 110 : 98)
+      : (longestLine > 17 ? 78 : longestLine > 13 ? 94 : longestLine > 9 ? 110 : 124));
+  const baseFontSize = Math.round(rawBaseFontSize * styleScaleMultiplier);
+  const glyphWidthFactor = isVertical
+    ? (hasIndic ? 0.46 : 0.54)
+    : (hasIndic ? 0.52 : 0.59);
+  const widthCapSize = Math.floor(maxTextWidth / (Math.max(longestLine, 4) * glyphWidthFactor));
+  const fontSize = Math.max(isVertical ? 76 : 52, Math.min(baseFontSize, widthCapSize));
   const heroImage = concept.heroImage;
   const heroSrc = heroImage ? sourceFor(heroImage) : null;
   const isVideo = typeof heroImage === 'string' && /\.mp4(?:$|\?)/i.test(heroImage);
@@ -86,19 +99,37 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
         <AbsoluteFill
           style={{
             background: isVertical
-              ? 'linear-gradient(180deg, rgba(4,7,14,0) 0%, rgba(4,7,14,0.08) 42%, rgba(4,7,14,0.82) 70%, rgba(4,7,14,0.96) 100%)'
+              ? (isCalmMeditation
+                ? 'linear-gradient(180deg, rgba(6,17,26,0) 0%, rgba(6,17,26,0.12) 48%, rgba(6,17,26,0.78) 76%, rgba(6,17,26,0.92) 100%)'
+                : 'linear-gradient(180deg, rgba(4,7,14,0) 0%, rgba(4,7,14,0.12) 44%, rgba(4,7,14,0.84) 70%, rgba(4,7,14,0.97) 100%)')
               : textRight
-                ? 'linear-gradient(90deg, rgba(4,7,14,0) 0%, rgba(4,7,14,0.08) 40%, rgba(4,7,14,0.72) 66%, rgba(4,7,14,0.94) 100%)'
-                : 'linear-gradient(90deg, rgba(4,7,14,0.94) 0%, rgba(4,7,14,0.72) 34%, rgba(4,7,14,0.08) 60%, rgba(4,7,14,0) 100%)',
+                ? 'linear-gradient(90deg, rgba(4,7,14,0) 0%, rgba(4,7,14,0.1) 38%, rgba(4,7,14,0.78) 65%, rgba(4,7,14,0.96) 100%)'
+                : 'linear-gradient(90deg, rgba(4,7,14,0.96) 0%, rgba(4,7,14,0.78) 35%, rgba(4,7,14,0.1) 62%, rgba(4,7,14,0) 100%)',
           }}
         />
       )}
 
-      {/* Subtle accent spotlight behind text zone */}
+      {/* Style-distinct atmospheric accent */}
+      {!noText && isComparison && (
+        <AbsoluteFill
+          style={{
+            background: isVertical
+              ? 'linear-gradient(90deg, rgba(14,165,233,0.18) 0%, rgba(14,165,233,0) 48%, rgba(249,115,22,0) 52%, rgba(249,115,22,0.18) 100%)'
+              : 'linear-gradient(90deg, rgba(14,165,233,0.16) 0%, transparent 45%, transparent 55%, rgba(249,115,22,0.16) 100%)',
+          }}
+        />
+      )}
+      {!noText && isDocumentary && (
+        <AbsoluteFill
+          style={{
+            boxShadow: 'inset 0 0 110px rgba(0,0,0,0.68)',
+          }}
+        />
+      )}
       {!noText && (
         <AbsoluteFill
           style={{
-            background: `radial-gradient(circle at ${isVertical ? '50% 76%' : textRight ? '78% 52%' : '22% 52%'}, ${accent}22 0%, transparent 50%)`,
+            background: `radial-gradient(circle at ${isVertical ? '50% 78%' : textRight ? '78% 50%' : '22% 50%'}, ${accent}${isCalmMeditation ? '18' : '24'} 0%, transparent 52%)`,
           }}
         />
       )}
@@ -106,9 +137,9 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
       <div
         style={isVertical ? {
           position: 'absolute',
-          left: 72,
-          right: 72,
-          bottom: 240,
+          left: 56,
+          right: 56,
+          bottom: isComparison ? 220 : 190,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -116,27 +147,47 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
           textAlign: 'center',
         } : {
           position: 'absolute',
-          top: 56,
-          bottom: 56,
+          top: 52,
+          bottom: 72,
           left: textRight ? '42%' : 62,
-          right: textRight ? 62 : '42%',
+          right: textRight ? 76 : '42%',
           display: 'flex',
           flexDirection: 'column',
           alignItems: textRight ? 'flex-end' : 'flex-start',
           justifyContent: 'center',
           textAlign: textRight ? 'right' : 'left',
+          paddingLeft: !textRight && isConceptual ? 24 : 0,
+          paddingRight: textRight && isConceptual ? 24 : 0,
+          borderLeft: !textRight && isConceptual ? `7px solid ${accent}` : 'none',
+          borderRight: textRight && isConceptual ? `7px solid ${accent}` : 'none',
         }}
       >
+        {!noText && (isDocumentary || isComparison) && (
+          <div
+            style={{
+              width: isVertical ? 96 : 74,
+              height: 6,
+              borderRadius: 99,
+              background: highlight,
+              marginBottom: isVertical ? 18 : 14,
+              alignSelf: isVertical ? 'center' : (textRight ? 'flex-end' : 'flex-start'),
+            }}
+          />
+        )}
         {!noText && (
           <div
             style={{
               fontSize,
-              lineHeight: hasIndic ? 1.15 : 0.96,
-              fontWeight: hasIndic ? 800 : 950,
-              letterSpacing: hasIndic ? 'normal' : '-0.03em',
+              lineHeight: hasIndic ? (isCalmMeditation ? 1.24 : 1.14) : 0.96,
+              fontWeight: isCalmMeditation ? (hasIndic ? 700 : 700) : (hasIndic ? 800 : 950),
+              letterSpacing: hasIndic ? 'normal' : (isCalmMeditation ? '0.02em' : '-0.03em'),
               textTransform: hasIndic ? 'none' : 'uppercase',
-              textShadow: '0 8px 28px rgba(0,0,0,0.96), 0 3px 10px rgba(0,0,0,1)',
-              WebkitTextStroke: hasIndic ? '0px' : '2px rgba(0,0,0,0.42)',
+              textShadow: isIllustrated
+                ? '0 6px 0 rgba(0,0,0,0.95), 0 10px 26px rgba(0,0,0,0.9)'
+                : isCalmMeditation
+                  ? '0 4px 20px rgba(0,0,0,0.72)'
+                  : '0 8px 28px rgba(0,0,0,0.96), 0 3px 10px rgba(0,0,0,1)',
+              WebkitTextStroke: hasIndic || isCalmMeditation ? '0px' : (isIllustrated ? '2px rgba(0,0,0,0.65)' : '2px rgba(0,0,0,0.42)'),
             }}
           >
             {textLines.map((line, index) => {

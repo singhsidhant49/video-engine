@@ -1,4 +1,5 @@
 import { brainstormGrowthIdeas, isMeditationChannel, selectOptimalPackaging, summarizeChannelPerformance } from './youtubeGrowthService.js';
+import { sanitizeMeditationIdea } from './meditationGuard.js';
 import { normalizeLanguageCode } from '../config/videoBrief.js';
 import { CreateVideoRequestSchema } from '../server/videoApiSchemas.js';
 
@@ -28,9 +29,11 @@ export class ChannelDirectorService {
     return ideas;
   }
 
-  buildVideoRequest(channel, idea) {
+  buildVideoRequest(channel, rawIdea) {
     const d = channel.productionDefaults;
     const meditation = isMeditationChannel(channel);
+    const isHindi = normalizeLanguageCode(channel.language) === 'hi';
+    const idea = meditation ? sanitizeMeditationIdea(rawIdea, { channel, isHindi }) : rawIdea;
     const selectedThumbnail = idea.thumbnailCandidates?.find((candidate) => candidate.selected)
       || idea.thumbnailCandidates?.[0] || null;
     const scriptContract = meditation ? `
@@ -56,8 +59,10 @@ SCRIPT CONTRACT:
 8. Never fabricate facts, demand, trends, quotations, statistics, or sources. Qualify uncertainty and omit unsupported specifics.
 9. Use the primary keyword naturally near the beginning without keyword stuffing.
 10. Meet the duration because the topic warrants it; never repeat or pad to fill time.`;
-    const isHindi = normalizeLanguageCode(channel.language) === 'hi';
-    const prompt = `Create a complete, publishable ${idea.format === 'shorts' ? 'YouTube Short' : 'landscape YouTube video'} titled "${idea.title}" using a retention-engineered Claude-YouTube structure.
+    const sessionArchitecture = meditation
+      ? 'designed as a calm, authentic guided meditation, sleep journey, breathwork, or affirmation practice.'
+      : 'using a retention-engineered Claude-YouTube structure.';
+    const prompt = `Create a complete, publishable ${idea.format === 'shorts' ? 'YouTube Short' : 'landscape YouTube video'} titled "${idea.title}" ${sessionArchitecture}
 Channel language: ${isHindi ? 'Hindi (hi) — write spoken narration, title, and on-screen text in simple everyday conversational Hindi (Devanagari script only; avoid heavy Sanskritized words; write any English loanwords phonetically in Devanagari like मोटिवेशन or रूटीन with ZERO English A-Z words in narration), while keeping visual search queries in English.' : channel.language || 'en'}
 Primary keyword: ${idea.primaryKeyword}
 Traffic strategy: ${idea.trafficStrategy}
@@ -72,7 +77,7 @@ Why this idea: ${idea.whyThisIdea}
 Evidence basis: ${idea.evidenceSource}
 ${scriptContract}`;
     const creative = {
-      contentType: d.contentType, tone: d.tone, audience: channel.targetAudience, pacing: 'auto',
+      contentType: meditation ? 'meditation' : d.contentType, tone: d.tone, audience: channel.targetAudience, pacing: 'auto',
       language: channel.language,
       imageSource: d.imageSource,
     };
@@ -92,8 +97,10 @@ ${scriptContract}`;
       creative, audio, subtitles: { enabled: d.subtitles },
       metadata: {
         source: 'channel-director', channelId: channel.id, ideaId: idea.id, title: idea.title,
+        contentType: meditation ? 'meditation' : d.contentType,
         format: idea.format, trafficStrategy: idea.trafficStrategy, primaryKeyword: idea.primaryKeyword,
         thumbnailConcept: idea.thumbnailConcept,
+        ...(meditation ? { thumbnailStyle: 'calm_meditation' } : {}),
         // An empty overlay on the selected concept is intentional. Never pull
         // copy from a different experiment candidate after manual selection.
         thumbnailOverlayText: selectedThumbnail?.overlayText || '',
@@ -117,12 +124,16 @@ ${scriptContract}`;
       ]);
       const otherIdeas = history.filter((item) => item.id !== idea.id);
       const performanceSummary = summarizeChannelPerformance(performance, history);
+      const isMeditation = isMeditationChannel(channel);
       idea = selectOptimalPackaging(idea, {
         performanceSummary,
         recentIdeas: otherIdeas,
         excludedTitles: otherIdeas.map((item) => item.title).filter(Boolean),
-        isMeditation: isMeditationChannel(channel),
+        isMeditation,
       });
+      if (isMeditation) {
+        idea = sanitizeMeditationIdea(idea, { channel, isHindi: normalizeLanguageCode(channel.language) === 'hi' });
+      }
     }
     let created;
     if (idea.status === 'failed' && idea.videoId && typeof this.videoService.retry === 'function') {

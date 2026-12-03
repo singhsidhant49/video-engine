@@ -1,5 +1,67 @@
 import { config } from '../config/index.js';
 
+export const THUMBNAIL_STYLE_CATALOG = Object.freeze({
+  emotional: {
+    id: 'emotional',
+    label: 'Emotional Closeup',
+    bestFor: 'psychology, relationships, human behavior, personal struggle',
+    artDirection: 'Close-up expressive human face showing unmistakable emotion (loneliness, shock, fear, quiet relief), dramatic rim light separating hair and shoulders from shadowed background, shallow depth of field',
+  },
+  conceptual: {
+    id: 'conceptual',
+    label: 'Conceptual Visual Metaphor',
+    bestFor: 'psychology facts, science, mindset, complex mechanisms',
+    artDirection: 'Single powerful physical or surreal conceptual metaphor (cracked mask, glowing hourglass, glass barrier, shadowed doorway), dramatic directional lighting, crisp focal separation',
+  },
+  illustrated: {
+    id: 'illustrated',
+    label: 'Modern Editorial Illustration',
+    bestFor: 'self-improvement, mental models, storytelling essays',
+    artDirection: 'Sophisticated modern editorial character illustration with confident bold shape language, expressive posture, matte dark atmospheric background, minimal color palette with 1 luminous accent tone',
+  },
+  cinematic_documentary: {
+    id: 'cinematic_documentary',
+    label: 'Cinematic Documentary',
+    bestFor: 'business stories, history, mystery, investigative analysis',
+    artDirection: 'High-stakes 35mm investigative documentary frame, moody practical lighting, dramatic chiaroscuro shadows, real physical prop or tense human subject with sharp lens bokeh',
+  },
+  comparison: {
+    id: 'comparison',
+    label: 'Visual Contrast & Comparison',
+    bestFor: 'before vs after, illusion vs reality, hidden truth vs common belief',
+    artDirection: 'Dramatic single-frame dual contrast lighting — cool steel blue shadow on one side shifting to intense warm amber light on the other, contrasting serene exterior vs tense reality in one cohesive scene',
+  },
+  minimalist_bold: {
+    id: 'minimalist_bold',
+    label: 'Minimalist Bold Object',
+    bestFor: 'high-conviction insights, discipline, focus, sharp hooks',
+    artDirection: 'One razor-sharp iconic physical object isolated on deep clean obsidian negative space with a single bright rim beam, zero clutter, maximum mobile silhouette contrast',
+  },
+  calm_meditation: {
+    id: 'calm_meditation',
+    label: 'Calm Sanctuary & Sleep',
+    bestFor: 'guided meditation, sleep journeys, breathwork, somatic calm, affirmations',
+    artDirection: 'Serene tranquil twilight or warm candlelit atmosphere, still water or peaceful breathing silhouette in gentle rim light, generous open sky/shadow negative space, restful soothing color harmony',
+  },
+});
+
+export function normalizeThumbnailStyle(value = '', { meditation = false, niche = '', title = '' } = {}) {
+  if (meditation) return 'calm_meditation';
+  const raw = String(value || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (THUMBNAIL_STYLE_CATALOG[raw]) return raw;
+  if (/emotion|face|feel|lonely|anxi|fear/.test(raw)) return 'emotional';
+  if (/concept|metaphor|mind|brain|abstract/.test(raw)) return 'conceptual';
+  if (/illustrat|vector|cartoon|doodle|drawn/.test(raw)) return 'illustrated';
+  if (/doc|cinematic|investig|history|business/.test(raw)) return 'cinematic_documentary';
+  if (/compar|before|after|versus|vs|split/.test(raw)) return 'comparison';
+  if (/minimal|object|bold|simple/.test(raw)) return 'minimalist_bold';
+  const topicText = `${niche} ${title}`.toLowerCase();
+  if (/business|startup|company|history|scandal|crime|case study/.test(topicText)) return 'cinematic_documentary';
+  if (/vs|versus|before|after|illusion|myth|कम|या|अंतर/.test(topicText)) return 'comparison';
+  if (/psycholog|habit|focus|overthink|mind|सोच|दिमाग|मन/.test(topicText)) return 'emotional';
+  return 'conceptual';
+}
+
 const BANNED_GENERIC_THUMBNAIL_COPY = new Set([
   'why', 'would', 'before after', 'before / after', 'watch this', 'every night',
   'one decision', 'look closer', 'why it matters', 'wrong lesson', 'silence follows',
@@ -13,6 +75,8 @@ const BANNED_GENERIC_THUMBNAIL_COPY = new Set([
 ]);
 
 const AWKWARD_HINDI_INVERTED_RE = /^(?:\S+\s+है\s+असली|\S+\s+(?:बना|हुआ)\s*|\S+\s+काफी)$/u;
+// Subjectless / incomplete Hindi verb fragments (e.g., "दिल से क्यों लगती है?" missing what hurts the heart)
+const INCOMPLETE_HINDI_SUBJECTLESS_RE = /^(?:दिल से क्यों लगती(?: है)?|दिमाग में अटक जाती|बहुत भारी पड़ता|सीधे असर करता)$/u;
 
 const TRAILING_DANGLING_THUMBNAIL_WORDS = new Set([
   'the', 'a', 'an', 'of', 'in', 'on', 'at', 'to', 'for', 'with', 'from', 'by',
@@ -23,10 +87,44 @@ const TRAILING_DANGLING_THUMBNAIL_WORDS = new Set([
   'का', 'की', 'के', 'में', 'से', 'को', 'पर', 'ने', 'तक', 'और', 'या', 'लेकिन',
   'वाला', 'वाली', 'वाले', 'होने', 'करने', 'जाने', 'देने', 'लेने',
   'रुक', 'बोल', 'बन', 'लग', 'सक', 'सकता', 'सकते', 'सकती', 'चाहिए',
-  'करते', 'होते', 'जाते', 'करता', 'होता', 'करना', 'होना', 'जाना',
+  'करते', 'होते', 'जाते', 'जाती', 'करता', 'होता', 'करना', 'होना', 'जाना',
 ]);
 
-const CLUTTER_VISUAL_RE = /\b(?:collage|split[- ]?screen grid|multiple charts|dashboard ui|tiny text|walls of text|stock office meeting|handshake|lightbulb icon|puzzle pieces|watermark|text overlay inside image)\b/i;
+const CLUTTER_VISUAL_RE = /\b(?:collage|split[- ]?screen grid|multiple charts|dashboard ui|tiny text|walls of text|stock office meeting|handshake|lightbulb icon|puzzle pieces|watermark|text overlay inside image|speech bubble|thought bubble|chat bubble|word bubble|text bubble|floating words|written sign)\b/i;
+
+export function sanitizeVisualConceptNoText(visualConcept = '') {
+  return String(visualConcept || '')
+    .replace(/\b(?:a\s+)?(?:faint\s+|small\s+|glowing\s+)?(?:speech|thought|chat|text|word|dialogue)\s+bubble[^,.;]*/gi, '')
+    .replace(/\(in\s+[a-z]+\)/gi, '')
+    .replace(/\b(?:with|showing)\s+(?:readable\s+|hindi\s+|english\s+)?(?:words|text|letters|caption|label|headline|subtitles?)\b[^,.;]*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,.;])/g, '$1')
+    .replace(/([,.;]\s*){2,}/g, '. ')
+    .trim();
+}
+
+export function detectThesisContradiction({ cleanText = '', title = '', topic = '', hook = '' } = {}) {
+  const copy = String(cleanText || '').trim();
+  if (!copy) return null;
+  const reference = `${title} ${topic} ${hook}`;
+  const lowerCopy = copy.toLowerCase();
+  const lowerRef = reference.toLowerCase();
+
+  // Catch myth-busting titles where thumbnail blindly affirms the myth
+  const refBustsEyeLieMyth = /(?:आँख|आंख|eye|gaze)/iu.test(reference)
+    && /(?:झूठ|lie|deceit)/iu.test(reference)
+    && /(?:काम नहीं|नहीं पकड़|गलत|doesn'?t work|fails?|myth|beyond|आगे देख)/iu.test(reference);
+  if (refBustsEyeLieMyth && /(?:आँखें झूठ नहीं बोलतीं|आँखें सच बोलती|eyes never lie|eyes don'?t lie|eyes tell the truth)/iu.test(copy)) {
+    return `Thumbnail copy "${copy}" affirms the exact myth ("eyes don't lie") that the video title disproves.`;
+  }
+
+  // Generic myth-negation polarity check: "Why X Fails / Doesn't Work" vs "X Never Fails / Always Works"
+  if (/\b(?:never works|doesn't work|won't fix|myth|fails?)\b/i.test(lowerRef)
+    && /\b(?:always works|never lies|never fails|100% works)\b/i.test(lowerCopy)) {
+    return `Thumbnail copy "${copy}" contradicts the skeptical/myth-busting premise of "${title}".`;
+  }
+  return null;
+}
 
 function llmConfig() {
   const deepseekKey = (config.deepseek?.apiKey || '').trim();
@@ -127,6 +225,7 @@ export function validateThumbnailConcept(concept = {}, {
   topic = '',
   hook = '',
   language = 'en',
+  meditation = false,
   existingConcepts = [],
 } = {}) {
   const issues = [];
@@ -137,7 +236,7 @@ export function validateThumbnailConcept(concept = {}, {
     ? ''
     : normalizeCuratedThumbnailText(rawText, { language });
   const words = cleanText ? cleanText.split(/\s+/).filter(Boolean) : [];
-  const visualConcept = String(concept.visualConcept || concept.strategicBrief || concept.compositionTip || '').trim();
+  const visualConcept = sanitizeVisualConceptNoText(concept.visualConcept || concept.strategicBrief || concept.compositionTip || '');
   const primarySubject = String(concept.primarySubject || concept.mainSubject || '').trim();
   const emotion = String(concept.emotion || '').trim();
   const composition = String(concept.composition || '').trim();
@@ -157,12 +256,19 @@ export function validateThumbnailConcept(concept = {}, {
     if (BANNED_GENERIC_THUMBNAIL_COPY.has(lowerText)) {
       issues.push({ code: 'thumbnail_generic_copy', detail: `Thumbnail copy "${cleanText}" is generic boilerplate.` });
     }
-    if (/[\u0900-\u097F]/.test(cleanText) && AWKWARD_HINDI_INVERTED_RE.test(lowerText)) {
-      issues.push({ code: 'thumbnail_awkward_hindi_phrasing', detail: `Hindi thumbnail copy "${cleanText}" has awkward or incomplete phrasing; write a crisp complete conversational hook instead.` });
+    if (/[\u0900-\u097F]/.test(cleanText) && (AWKWARD_HINDI_INVERTED_RE.test(lowerText) || INCOMPLETE_HINDI_SUBJECTLESS_RE.test(lowerText))) {
+      issues.push({ code: 'thumbnail_awkward_hindi_phrasing', detail: `Hindi thumbnail copy "${cleanText}" has awkward or incomplete subjectless phrasing; write a crisp complete conversational hook instead.` });
     }
     const lastWord = words.length ? words.at(-1).toLowerCase().replace(/[,?!.।]+$/g, '') : '';
     if (lastWord && TRAILING_DANGLING_THUMBNAIL_WORDS.has(lastWord)) {
       issues.push({ code: 'thumbnail_dangling_phrase', detail: `Thumbnail copy "${cleanText}" ends mid-phrase ("${words.at(-1)}"); write a complete grammatically finished 2-4 word phrase.` });
+    }
+    const contradiction = detectThesisContradiction({ cleanText, title, topic, hook });
+    if (contradiction) {
+      issues.push({ code: 'thumbnail_contradicts_title', detail: contradiction });
+    }
+    if (meditation && /\b(mistake|wasted|lies|wrong|scam|trap|warning|danger|disaster)\b|गलती|धोखा|खतरा/i.test(cleanText)) {
+      issues.push({ code: 'thumbnail_meditation_tone_mismatch', detail: `Meditation thumbnail text "${cleanText}" uses harsh clickbait alarm tone instead of serene invitation.` });
     }
     const titleLower = String(title || '').trim().toLowerCase();
     if (titleLower) {
@@ -181,8 +287,8 @@ export function validateThumbnailConcept(concept = {}, {
   if (!visualConcept || visualConcept.length < 18) {
     issues.push({ code: 'thumbnail_weak_visual_concept', detail: 'Thumbnail visualConcept is too vague to compose an expressive hero scene.' });
   }
-  if (CLUTTER_VISUAL_RE.test(`${visualConcept} ${composition}`)) {
-    issues.push({ code: 'thumbnail_visual_clutter', detail: 'Visual concept requests collage/UI/clutter instead of one clean mobile-readable focal scene.' });
+  if (CLUTTER_VISUAL_RE.test(`${concept.visualConcept || ''} ${composition}`)) {
+    issues.push({ code: 'thumbnail_visual_clutter', detail: 'Visual concept requests collage/speech bubbles/UI/clutter instead of one clean textless focal scene.' });
   }
   if (!primarySubject) {
     warnings.push({ code: 'thumbnail_missing_primary_subject', detail: 'Missing explicit primarySubject.' });
@@ -214,6 +320,103 @@ export function validateThumbnailConcept(concept = {}, {
     issues,
     warnings,
     repairedText: cleanText,
+  };
+}
+
+/**
+ * Scores a thumbnail concept out of 100 across click appeal, visual composition,
+ * mobile readability, emotional impact, relevance, and text quality:
+ *   85-100: accept | 70-84: improve | <70: regenerate
+ */
+export function scoreThumbnailConcept(concept = {}, {
+  title = '',
+  topic = '',
+  hook = '',
+  language = 'en',
+  meditation = false,
+  existingConcepts = [],
+} = {}) {
+  const validation = concept.validation?.issues
+    ? concept.validation
+    : validateThumbnailConcept(concept, { title, topic, hook, language, meditation, existingConcepts });
+
+  const cleanText = validation.repairedText ?? String(concept.thumbnailText || concept.overlayText || '').trim();
+  const words = cleanText ? cleanText.split(/\s+/).filter(Boolean) : [];
+  const visualConcept = sanitizeVisualConceptNoText(concept.visualConcept || concept.strategicBrief || '');
+  const primarySubject = String(concept.primarySubject || concept.mainSubject || '').trim();
+  const emotion = String(concept.emotion || '').trim();
+  const composition = String(concept.composition || '').trim();
+  const textMode = concept.textMode === 'none' ? 'none' : 'overlay';
+
+  // 1. Curiosity & click appeal (25 pts)
+  let curiosityClickAppeal = textMode === 'none' ? (meditation ? 21 : 10) : 20;
+  if (!validation.issues.some((i) => i.code === 'thumbnail_repeats_title' || i.code === 'thumbnail_generic_copy')) {
+    curiosityClickAppeal += (/[?!]|नहीं|क्यों|गलत|धोखा|ज़्यादा|रुक|छोड़|stop|trap|lies|never|won't|losing|peace|calm|rest/iu.test(cleanText) || words.length >= 2) ? 4 : 2;
+  } else {
+    curiosityClickAppeal = Math.min(curiosityClickAppeal, 8);
+  }
+  curiosityClickAppeal = Math.min(25, Math.max(0, curiosityClickAppeal));
+
+  // 2. Visual quality & composition (20 pts)
+  let visualQualityComposition = 10;
+  if (visualConcept.length >= 45) visualQualityComposition += 4;
+  else if (visualConcept.length >= 22) visualQualityComposition += 2;
+  if (primarySubject.length >= 8) visualQualityComposition += 3;
+  if (/negative space|rim light|bokeh|shadow|spotlight|separation|third|left|right|twilight|glow/i.test(`${visualConcept} ${composition}`)) visualQualityComposition += 3;
+  if (validation.issues.some((i) => i.code === 'thumbnail_weak_visual_concept' || i.code === 'thumbnail_visual_clutter')) {
+    visualQualityComposition = Math.min(visualQualityComposition, 8);
+  }
+  visualQualityComposition = Math.min(20, visualQualityComposition);
+
+  // 3. Mobile readability (15 pts)
+  let mobileReadability = textMode === 'none' ? 13 : 10;
+  if (textMode === 'overlay') {
+    if (words.length >= 2 && words.length <= 4 && cleanText.length <= 28) mobileReadability = 15;
+    else if (words.length <= 5 && cleanText.length <= 34) mobileReadability = 12;
+    else mobileReadability = 6;
+  }
+
+  // 4. Emotional impact (15 pts)
+  let emotionalImpact = emotion.length >= 4 ? 14 : 9;
+  if (/face|eyes|jaw|tears|smile|breath|calm|relief|anxi|lonel|tense|peace|surrender|stillness/i.test(`${emotion} ${visualConcept} ${primarySubject}`)) {
+    emotionalImpact = 15;
+  }
+  if (validation.issues.some((i) => i.code === 'thumbnail_meditation_tone_mismatch')) emotionalImpact = 5;
+
+  // 5. Relevance & accuracy (15 pts)
+  let relevanceAccuracy = validation.issues.some((i) => i.code === 'thumbnail_contradicts_title') ? 0 : 14;
+  if (relevanceAccuracy > 0 && validation.warnings.some((w) => w.code === 'thumbnail_weak_topic_relevance')) relevanceAccuracy = 10;
+  else if (relevanceAccuracy > 0 && concept.hook) relevanceAccuracy = 15;
+
+  // 6. Text quality (10 pts)
+  const textIssueCodes = new Set([
+    'thumbnail_text_too_short', 'thumbnail_text_too_long', 'thumbnail_hindi_mixed_english',
+    'thumbnail_generic_copy', 'thumbnail_awkward_hindi_phrasing', 'thumbnail_dangling_phrase',
+    'thumbnail_weak_count_stub', 'thumbnail_duplicate_text',
+  ]);
+  const textIssuesCount = validation.issues.filter((i) => textIssueCodes.has(i.code)).length;
+  const textQuality = textIssuesCount === 0 ? 10 : Math.max(0, 10 - (textIssuesCount * 5));
+
+  const total = Math.max(0, Math.min(100,
+    curiosityClickAppeal + visualQualityComposition + mobileReadability + emotionalImpact + relevanceAccuracy + textQuality,
+  ));
+  const decision = !validation.valid || total < 70
+    ? 'regenerate'
+    : total >= 85
+      ? 'accept'
+      : 'improve';
+
+  return {
+    total,
+    decision,
+    breakdown: {
+      curiosityClickAppeal,
+      visualQualityComposition,
+      mobileReadability,
+      emotionalImpact,
+      relevanceAccuracy,
+      textQuality,
+    },
   };
 }
 
@@ -439,12 +642,15 @@ export async function planThumbnailConcepts({
       const layout = candidate.layout === 'text_right_subject_left'
         ? 'text_right_subject_left'
         : (out.length === 1 ? 'text_right_subject_left' : 'text_left_subject_right');
+      const thumbnailStyle = normalizeThumbnailStyle(candidate.thumbnailStyle || candidate.style, { meditation, niche, title });
+      const visualConcept = sanitizeVisualConceptNoText(candidate.visualConcept || fallbacks[out.length]?.visualConcept || '').slice(0, 500);
       const cleaned = {
+        thumbnailStyle,
         hook: String(candidate.hook || hook || title).trim().slice(0, 200),
         thumbnailText: textMode === 'none'
           ? ''
           : normalizeCuratedThumbnailText(candidate.thumbnailText, { language }),
-        visualConcept: String(candidate.visualConcept || fallbacks[out.length]?.visualConcept || '').trim().slice(0, 500),
+        visualConcept,
         primarySubject: String(candidate.primarySubject || fallbacks[out.length]?.primarySubject || '').trim().slice(0, 200),
         emotion: String(candidate.emotion || emotionalAngle || 'curiosity').trim().slice(0, 80),
         composition: String(candidate.composition || fallbacks[out.length]?.composition || '16:9 rule-of-thirds hero subject with clean dark negative space opposite text').trim().slice(0, 300),
@@ -452,11 +658,15 @@ export async function planThumbnailConcepts({
         textMode,
         palette: fallbacks[out.length]?.palette || { background: '#080C16', text: '#FFFFFF', accent: '#FFD43B', highlight: '#FF4D4D' },
       };
-      const check = validateThumbnailConcept(cleaned, { title, topic, hook, language, existingConcepts: out });
-      if (check.valid) {
-        out.push({ ...cleaned, validation: check });
+      const check = validateThumbnailConcept(
+        { ...cleaned, visualConcept: candidate.visualConcept || visualConcept },
+        { title, topic, hook, language, meditation, existingConcepts: out },
+      );
+      const qualityScore = scoreThumbnailConcept({ ...cleaned, validation: check }, { title, topic, hook, language, meditation, existingConcepts: out });
+      if (check.valid && qualityScore.decision !== 'regenerate') {
+        out.push({ ...cleaned, validation: check, qualityScore });
       } else {
-        rejectedReasons.push(`"${cleaned.thumbnailText || '(empty)'}": ${check.issues.map((item) => item.detail).join('; ')}`);
+        rejectedReasons.push(`"${cleaned.thumbnailText || '(empty)'}" (score ${qualityScore.total}/100): ${check.issues.map((item) => item.detail).join('; ') || qualityScore.decision}`);
       }
     }
     return { accepted: out, rejectedReasons };
@@ -468,8 +678,11 @@ export async function planThumbnailConcepts({
       ? 'Write "hook" and "thumbnailText" in fresh, natural everyday spoken HINDI (Devanagari script only, ZERO English A-Z letters). Count words strictly: write a COMPLETE, grammatically finished 2 to 4 word phrase (NEVER exceed 4 words / 30 chars, NEVER drop the final verb like "है" or "रुकें", and NEVER end mid-clause on "वाला", "होने", "करने", or "रुक"). Every thumbnailText MUST be clearly about THIS video\'s exact subject—never reuse generic slogans or vague suspense lines across videos. Keep "visualConcept", "primarySubject", "emotion", and "composition" in concise ENGLISH for image generators.'
       : 'Write "hook" and "thumbnailText" in punchy everyday ENGLISH using a COMPLETE 2 to 4 word phrase (max 5 short words, <= 32 chars, never an incomplete trailing clause like "BEFORE YOU" or "GOING TO", e.g., "YOUR BRAIN WON\'T STOP", "THEY\'RE LOSING INTEREST", "$0 PROFIT SECRET"). Never reuse generic boilerplate across different videos.';
 
+    const styleChoices = meditation
+      ? '"calm_meditation"'
+      : '"emotional", "conceptual", "illustrated", "cinematic_documentary", "comparison", "minimalist_bold"';
     prompt = `You are a top 0.1% YouTube Thumbnail Creative Director (like MrBeast / Veritasium / Johnny Harris / Ali Abdaal packaging teams).
-Design 3 distinct high-CTR 16:9 YouTube thumbnail concepts for this video:
+Design 3 distinct high-CTR YouTube thumbnail concepts across genuinely DIFFERENT visual styles so every video looks custom-crafted rather than using one template:
 
 VIDEO INPUTS:
 - Video topic: ${topic || title}
@@ -480,18 +693,15 @@ VIDEO INPUTS:
 - Strongest emotional angle: ${meditation ? 'deep relief, safety, calm trust (NEVER fear/shock)' : emotionalAngle}
 
 STRICT RULES:
-1. One single clear visual idea per concept — no collages, no clutter, no UI screenshots, no tiny unreadable charts.
+1. One single clear focal subject or visual metaphor per concept — ZERO collages, ZERO grids, ZERO UI screenshots, ZERO speech bubbles, ZERO chat bubbles, ZERO floating text inside the image! (Typography is rendered separately; image artwork must stay 100% textless.)
 2. ${langInstruction}
-3. NEVER repeat the full video title as thumbnailText! Title and thumbnailText must complement each other (title tells WHAT, thumbnail hits WHY/FEELING/STAKES in 2-5 HUGE mobile-readable words).
-4. NEVER emit generic weak text like "WHY", "BEFORE AFTER", "WATCH THIS", "EVERY NIGHT", "WOULD", "ONE DECISION".
-5. BAD example: "Understanding The Psychology Of Overthinking" -> GOOD example: "YOUR BRAIN WON'T STOP"
-   BAD example: "Why People Ignore You" -> GOOD example: "THEY'RE LOSING INTEREST"
-   Do NOT use fake clickbait the video does not deliver.
-6. Specify expressive human facial emotion, clear object focal point, dramatic directional rim light, vibrant subject/background separation, and explicit dark clean negative space on either left or right so the text pops at 168x94 mobile size.
-7. Make the 3 concepts genuinely different angles (A: expressive reaction/curiosity gap, B: high-stakes consequence/contrast, C: unexpected proof/turning point).
+3. NEVER repeat the full video title AND NEVER contradict the video's thesis! (Example: if the title says why eye contact FAILS to catch lies, NEVER write "आँखें झूठ नहीं बोलतीं" / "EYES NEVER LIE" — instead write "आँखें धोखा देती हैं" or "नज़र नहीं, बात पकड़ो"!). Title tells WHAT; thumbnail hits emotional curiosity/truth in 2–4 meaningful, grammatically complete words.
+4. Choose "thumbnailStyle" per concept from [${styleChoices}] so the 3 concepts vary meaningfully (${meditation ? 'calm sanctuary imagery only' : 'e.g., A: emotional or cinematic_documentary, B: conceptual or comparison, C: illustrated or minimalist_bold'}).
+5. NEVER emit generic boilerplate like "WHY", "BEFORE AFTER", "WATCH THIS", "EVERY NIGHT", "दिमाग झूठ बोलता है", "दिल से क्यों लगती है?", or cut-off subjectless fragments.
+6. Specify expressive human emotion or strong conceptual object, dramatic directional rim light, vibrant subject/background separation, dark uncluttered negative space opposite the text zone, and leave the bottom-right corner uncluttered (YouTube duration pill sits there).
 
 Return JSON only:
-{"concepts":[{"hook":string,"thumbnailText":string,"visualConcept":string,"primarySubject":string,"emotion":string,"composition":string,"layout":"text_left_subject_right"|"text_right_subject_left"}]}`;
+{"concepts":[{"thumbnailStyle":string,"hook":string,"thumbnailText":string,"visualConcept":string,"primarySubject":string,"emotion":string,"composition":string,"layout":"text_left_subject_right"|"text_right_subject_left"}]}`;
 
     try {
       const result = await call(llm, [
@@ -510,7 +720,7 @@ Return JSON only:
               { role: 'assistant', content: JSON.stringify({ concepts: planned }) },
               {
                 role: 'user',
-                content: `Some concepts were rejected because they were generic or overlapped the title:\n${firstPass.rejectedReasons.join('\n')}\nGenerate ${3 - aiAccepted.length} replacement concept(s) (or all 3 fresh) whose "thumbnailText" is 100% specific to THIS video's topic ("${title}"), NOT reusable boilerplate, and distinct from: ${aiAccepted.map((c) => `"${c.thumbnailText}"`).join(', ') || 'none'}. Return JSON only: {"concepts":[...]}.`,
+                content: `Some concepts were rejected because they were weak, contradicted the title, or overlapped boilerplate:\n${firstPass.rejectedReasons.join('\n')}\nGenerate ${3 - aiAccepted.length} replacement concept(s) (or all 3 fresh) whose "thumbnailText" is 100% specific to THIS video's topic ("${title}"), NEVER contradicts the title, NEVER requests speech bubbles or text in visualConcept, and is distinct from: ${aiAccepted.map((c) => `"${c.thumbnailText}"`).join(', ') || 'none'}. Return JSON only: {"concepts":[...]}.`,
               },
             ], { temperature: 0.7 });
             if (Array.isArray(retryResult?.concepts) && retryResult.concepts.length) {
@@ -520,39 +730,70 @@ Return JSON only:
             console.warn(`   ⚠️ AI thumbnail correction retry skipped (${retryErr.message}).`);
           }
         }
+        const needsImprove = aiAccepted.some((c) => c.qualityScore?.decision === 'improve');
+        if (needsImprove && aiAccepted.length > 0) {
+          try {
+            const improveTargets = aiAccepted
+              .filter((c) => c.qualityScore?.decision === 'improve')
+              .map((c) => `"${c.thumbnailText}" (${c.qualityScore.total}/100, emotion="${c.emotion}", style="${c.thumbnailStyle}")`)
+              .join('; ');
+            const polishResult = await call(llm, [
+              { role: 'system', content: 'You are a top YouTube packaging editor polishing decent concepts into >=85/100 high-CTR winners. Reply with valid JSON only.' },
+              { role: 'user', content: `Upgrade these thumbnail concepts for "${title}" to score >=85/100 by sharpening emotional tension, vivid mobile visual storytelling, and distinct 2-4 word copy: ${improveTargets}. Do NOT alter clean concepts unnecessarily. Return JSON: {"concepts":[...]}` },
+            ], { temperature: 0.55 });
+            if (Array.isArray(polishResult?.concepts) && polishResult.concepts.length) {
+              const polished = normalizeAiList(polishResult.concepts).accepted;
+              for (const candidate of polished) {
+                const targetIdx = aiAccepted.findIndex((c) => c.qualityScore?.decision === 'improve' && (candidate.qualityScore?.total || 0) > (c.qualityScore?.total || 0));
+                if (targetIdx !== -1) aiAccepted[targetIdx] = candidate;
+              }
+            }
+          } catch {
+            // Keep validated 70-84 concepts if polish pass fails
+          }
+        }
       }
     } catch (error) {
       console.warn(`   ⚠️ AI thumbnail concept planner failed (${error.message}); using validated fallback concepts.`);
     }
   }
 
+  const fallbackStyles = meditation
+    ? ['calm_meditation', 'calm_meditation', 'calm_meditation']
+    : ['emotional', 'conceptual', 'minimalist_bold'];
   const accepted = [...aiAccepted];
   // Fill any remaining slots only if AI is disabled/unavailable or produced fewer than 3 valid concepts
   for (let i = 0; i < fallbacks.length && accepted.length < 3; i++) {
     const fb = fallbacks[i] || {};
     const textMode = (noTextMode && accepted.length === 0) ? 'none' : 'overlay';
     const layout = fb.layout === 'text_right_subject_left' ? 'text_right_subject_left' : (accepted.length === 1 ? 'text_right_subject_left' : 'text_left_subject_right');
+    const thumbnailStyle = normalizeThumbnailStyle(fb.thumbnailStyle || fallbackStyles[accepted.length], { meditation, niche, title });
     const cleaned = {
       ...fb,
+      thumbnailStyle,
       thumbnailText: textMode === 'none' ? '' : normalizeCuratedThumbnailText(fb.thumbnailText, { language }),
       layout,
       textMode,
       palette: fb.palette || { background: '#080C16', text: '#FFFFFF', accent: '#FFD43B', highlight: '#FF4D4D' },
     };
-    const check = validateThumbnailConcept(cleaned, { title, topic, hook, language, existingConcepts: accepted });
-    accepted.push({ ...cleaned, validation: check });
+    const check = validateThumbnailConcept(cleaned, { title, topic, hook, language, meditation, existingConcepts: accepted });
+    const qualityScore = scoreThumbnailConcept({ ...cleaned, validation: check }, { title, topic, hook, language, meditation, existingConcepts: accepted });
+    accepted.push({ ...cleaned, validation: check, qualityScore });
   }
 
   // Ensure always 3 distinct concepts
   while (accepted.length < 3) {
     const fb = fallbacks[accepted.length % fallbacks.length];
     const textMode = (noTextMode && accepted.length === 0) ? 'none' : 'overlay';
+    const thumbnailStyle = normalizeThumbnailStyle(fb.thumbnailStyle || fallbackStyles[accepted.length % fallbackStyles.length], { meditation, niche, title });
     const entry = {
       ...fb,
+      thumbnailStyle,
       thumbnailText: textMode === 'none' ? '' : normalizeCuratedThumbnailText(fb.thumbnailText, { language }),
       textMode,
     };
-    entry.validation = validateThumbnailConcept(entry, { title, topic, hook, language, existingConcepts: accepted });
+    entry.validation = validateThumbnailConcept(entry, { title, topic, hook, language, meditation, existingConcepts: accepted });
+    entry.qualityScore = scoreThumbnailConcept(entry, { title, topic, hook, language, meditation, existingConcepts: accepted });
     accepted.push(entry);
   }
 

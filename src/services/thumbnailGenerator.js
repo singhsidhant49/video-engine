@@ -17,12 +17,21 @@ function formatTimestamp(seconds) {
 }
 
 const HASHTAG_STOP_WORDS = new Set([
-  'about', 'after', 'before', 'complete', 'explained', 'guide', 'happened', 'into', 'most',
-  'that', 'this', 'truth', 'video', 'what', 'when', 'where', 'which', 'with', 'your',
+  'about', 'after', 'before', 'complete', 'create', 'explained', 'guide', 'happened', 'into',
+  'landscape', 'most', 'publishable', 'shorts', 'short', 'that', 'this', 'titled', 'truth',
+  'using', 'video', 'what', 'when', 'where', 'which', 'with', 'your', 'youtube',
 ]);
 
+function stripPromptWrapperForHashtags(value = '') {
+  return String(value || '')
+    .replace(/^create a complete,\s*publishable\s+(?:youtube\s+short|landscape\s+youtube\s+video)\s+titled\s+"[^"]+"/i, '')
+    .split(/\bSCRIPT CONTRACT:/i)[0]
+    .trim();
+}
+
 export function buildVideoHashtags({ title = '', topic = '', niche = '', primaryKeyword = '' } = {}) {
-  const phrases = [primaryKeyword, niche, topic, title];
+  const cleanTopic = stripPromptWrapperForHashtags(topic);
+  const phrases = [primaryKeyword, niche, title, cleanTopic];
   const tags = [];
   for (const phrase of phrases) {
     const words = String(phrase).toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu)
@@ -294,7 +303,7 @@ export async function enhanceVideoPackageWithThumbnails({
     ? sanitizeCuratedThumbnailText(metadata.thumbnailOverlayText, { maxWords: 5, language })
     : '';
   const manualOverrideCheck = manualOverride
-    ? validateThumbnailConcept({ ...planned[0], thumbnailText: manualOverride, overlayText: manualOverride }, { title, topic, hook, language })
+    ? validateThumbnailConcept({ ...planned[0], thumbnailText: manualOverride, overlayText: manualOverride }, { title, topic, hook, language, meditation })
     : null;
 
   const merged = planned.map((concept, index) => {
@@ -307,6 +316,7 @@ export async function enhanceVideoPackageWithThumbnails({
       ...existing,
       conceptId: existing.conceptId || ['A_high_contrast_statement', 'B_tension_closeup', 'C_payoff_proof'][index],
       style: existing.style || ['bold_editorial', 'tension_closeup', 'payoff_proof'][index],
+      thumbnailStyle: concept.thumbnailStyle || existing.thumbnailStyle || (meditation ? 'calm_meditation' : ['emotional', 'conceptual', 'minimalist_bold'][index]),
       hook: concept.hook,
       thumbnailText: text,
       overlayText: text,
@@ -321,6 +331,7 @@ export async function enhanceVideoPackageWithThumbnails({
       palette: concept.palette || existing.palette,
       compositionTip: concept.composition,
       validation: concept.validation,
+      qualityScore: concept.qualityScore || null,
     };
   });
 

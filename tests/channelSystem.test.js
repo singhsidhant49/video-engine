@@ -719,3 +719,50 @@ test('automatic channel scheduler avoids double-brainstorming in one tick when r
   assert.equal(brainstormCalls, 1, 'should create 3 approved ideas once and keep 2 left in backlog without second brainstorm');
   assert.equal(producedId, 'idea-auto-1-0');
 });
+
+test('meditation channels repair legacy mistake/explainer drafts into serene guided meditation or affirmations', async () => {
+  const sanctuary = channel({
+    id: 'mind-sanctuary',
+    niche: 'Mindfulness, Guided Meditation & Sleep Restoration',
+    contentPillars: ['10-minute anxiety relief', 'morning breathwork', 'guided sleep journeys'],
+    productionDefaults: {
+      contentType: 'meditation',
+      supportedContentTypes: ['explainer'],
+    },
+  });
+
+  const legacyExplainerIdea = {
+    id: 'idea-why-most-people-get-10-minute-anxie-102b701b',
+    title: 'The Hidden 10-minute anxiety relief Mistake',
+    hookFormula: 'countdown_enigma',
+    spokenHook: 'Three facts explain 10-minute anxiety relief; the last one changes the first two.',
+    narrativeArc: 'Open with a concrete contradiction about 10-minute anxiety relief.',
+    contentPillar: '10-minute anxiety relief',
+    primaryKeyword: '10-minute anxiety relief',
+    format: 'shorts',
+    durationSeconds: 44,
+    durationRationale: 'Calm breathwork reset',
+    trafficStrategy: 'browse_first',
+    whyThisIdea: 'Restorative calm',
+    evidenceSource: 'channel profile',
+    titleCandidates: [
+      { text: 'The Hidden 10-minute anxiety relief Mistake', angle: 'curiosity_gap', score: 91, selected: true },
+      { text: 'Why Most People Get 10-minute anxiety relief Wrong', angle: 'contrarian', score: 84, selected: false },
+    ],
+    thumbnailCandidates: [
+      { concept: 'Tired 30s professional in dark office with clock', variant: 'object_closeup', overlayText: '10 MINUTES WASTED', selected: true },
+    ],
+    packagingExperiment: { titleAngle: 'curiosity_gap', hookVariant: 'curiosity', thumbnailVariant: 'object_closeup' },
+  };
+
+  const request = new ChannelDirectorService({ store: {}, videoService: {} }).buildVideoRequest(sanctuary, legacyExplainerIdea);
+  assert.equal(request.creative.contentType, 'meditation');
+  assert.doesNotMatch(request.prompt, /Mistake|Three facts|retention-engineered|contradiction/i);
+  assert.match(request.prompt, /guided meditation|calm/i);
+  assert.doesNotMatch(request.metadata.title, /Mistake|Wrong|Hidden/i);
+  assert.doesNotMatch(request.metadata.thumbnailOverlayText, /WASTED|WHY\?/i);
+
+  const generatedIdeas = await brainstormGrowthIdeas(sanctuary, { count: 6, useAi: false });
+  assert.ok(generatedIdeas.some((item) => /Affirmations/i.test(item.title)), 'should include guided affirmation sessions');
+  assert.ok(generatedIdeas.every((item) => !/Morning Morning/i.test(item.title)), 'should collapse duplicate Morning Morning wording');
+});

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { config } from '../config/index.js';
 import { normalizeLanguageCode } from '../config/videoBrief.js';
 import { normalizeTextForTts } from '../audio/ttsTextNormalizer.js';
+import { collapseAdjacentRepeatedWords, isNonMeditationClickbait, sanitizeMeditationIdea } from './meditationGuard.js';
 
 export const HOOK_FORMULAS = Object.freeze([
   { id: 'present_moment_invitation', mechanism: 'relief', template: (x) => `Let your shoulders soften. For the next few moments, I will guide you through ${x}.` },
@@ -355,10 +356,10 @@ function buildTitleCandidates(item, selectedTitle, fallbackAngle, { isHindi = fa
   const candidates = normalizedSupplied.length >= 2 ? primaryList : [...primaryList, ...tailoredFallbacks];
   const seen = new Set();
   return candidates.map((candidate) => ({
-    text: String(candidate?.text || '').trim().slice(0, 100),
+    text: collapseAdjacentRepeatedWords(String(candidate?.text || '').trim()).slice(0, 100),
     angle: String(candidate?.angle || 'alternative').trim().slice(0, 80),
   })).filter((candidate) => candidate.text.length >= 5
-    && !(item.meditationChannel && MEDITATION_CLICKBAIT_RE.test(candidate.text))
+    && !(item.meditationChannel && (MEDITATION_CLICKBAIT_RE.test(candidate.text) || isNonMeditationClickbait(candidate.text)))
     && !seen.has(candidate.text.toLowerCase()) && seen.add(candidate.text.toLowerCase()))
     .slice(0, 4).map((candidate, index) => ({ ...candidate, score: scoreTitle(candidate.text), selected: index === 0 }));
 }
@@ -527,7 +528,7 @@ export function summarizeChannelPerformance(snapshots = [], ideas = []) {
 }
 
 function cleanMeditationPhrase(value, fallback) {
-  const phrase = String(value || fallback || '').replace(/[^\p{L}\p{M}\p{N}' -]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const phrase = collapseAdjacentRepeatedWords(String(value || fallback || '').replace(/[^\p{L}\p{M}\p{N}' -]/gu, ' '));
   return phrase.split(/\s+/).slice(0, 7).join(' ') || fallback;
 }
 
@@ -564,36 +565,39 @@ function meditationHeuristicIdeas(channel, count, history, performance) {
     const hindiMinutes = durationSeconds >= 60 ? `${Math.round(durationSeconds / 60)} मिनट` : `${durationSeconds} सेकंड`;
     const patterns = isHindi ? (format === 'shorts' ? [
       `${hindiMinutes} में शांत करें अपना भागता मन`,
-      `${need} के लिए गहरी सांसों का सुकून`,
+      `${need} के लिए गहरी सांसों और अफर्मेशन का सुकून`,
       `आसान ध्यान: मन की शांति के ${hindiMinutes}`,
+      `सुकून भरे पॉजिटिव अफर्मेशन: मैं सुरक्षित और शांत हूँ`,
       `मेरे साथ गहरी सांस लें और शांत हो जाएं`,
     ] : [
       `${need} के लिए शांत ध्यान (${hindiMinutes})`,
-      `सोने से पहले मन को शांत करने का आसान अभ्यास`,
+      `सोने से पहले मन को शांत करने वाले गाइडेड अफर्मेशन`,
       `तनाव छोड़ें: सुकून भरा गाइडेड मेडिटेशन`,
-      `दिन की शांत शुरुआत के लिए गहरी सांसों का अभ्यास`,
+      `दिन की शांत शुरुआत के लिए गहरी सांसों और शांति के अफर्मेशन`,
       `पूरे शरीर को आराम देने वाला सुकून भरा ध्यान`,
     ]) : (format === 'shorts' ? [
       `${durationText} to Settle a Busy Mind`,
+      `Calming Affirmations for ${titleCase(need)}`,
       `A Gentle Breathing Reset for ${titleCase(need)}`,
       `${titleCase(pillar)} for Calm Focus`,
       `Pause and Breathe With Me for ${durationText}`,
     ] : [
       `${titleCase(pillar)} for ${titleCase(need)} (${durationText})`,
+      `Guided Affirmations & Soft Breath for ${titleCase(need)}`,
       `A Gentle ${titleCase(pillar)} Practice Before Sleep`,
       `Release Tension With This Guided ${titleCase(pillar)}`,
-      `Morning ${titleCase(pillar)} for Calm, Clear Focus`,
+      `Gentle Morning Affirmations & Breathwork for Calm Focus`,
       `Guided Body Scan to Unwind and Rest`,
     ]);
-    const title = patterns[index % patterns.length].slice(0, 100);
+    const title = collapseAdjacentRepeatedWords(patterns[index % patterns.length]).slice(0, 100);
     if (used.has(title.toLowerCase()) || history.some((idea) => titleSimilarity(idea.title, title) >= 0.6)
       || results.some((idea) => titleSimilarity(idea.title, title) >= 0.8)) continue;
     const hookFormula = formulas[index % formulas.length];
     const formula = HOOK_FORMULAS.find((entry) => entry.id === hookFormula);
-    const titleScore = Math.min(100, scoreTitle(title) + (/(?:minute|second|sleep|calm|breathe|guided|मिनट|सेकंड|नींद|शांति|सांस|ध्यान)/i.test(title) ? 10 : 0));
+    const titleScore = Math.min(100, scoreTitle(title) + (/(?:minute|second|sleep|calm|breathe|guided|affirmation|मिनट|सेकंड|नींद|शांति|सांस|ध्यान|अफर्मेशन)/i.test(title) ? 10 : 0));
     const overlayText = isHindi
-      ? (/sleep|bedtime|नींद|सोने/i.test(title) ? 'गहरी नींद' : /breath|सांस/i.test(title) ? 'गहरी सांस लें' : 'मन की शांति')
-      : (/sleep|bedtime/i.test(title) ? 'SLEEP GENTLY' : /breath/i.test(title) ? 'BREATHE WITH ME' : 'FIND YOUR CALM');
+      ? (/sleep|bedtime|नींद|सोने/i.test(title) ? 'गहरी नींद' : /affirmation|अफर्मेशन/i.test(title) ? 'मैं शांत हूँ' : /breath|सांस/i.test(title) ? 'गहरी सांस लें' : 'मन की शांति')
+      : (/sleep|bedtime/i.test(title) ? 'SLEEP GENTLY' : /affirmation/i.test(title) ? 'I AM AT PEACE' : /breath/i.test(title) ? 'BREATHE WITH ME' : 'FIND YOUR CALM');
     results.push({
       title,
       hookFormula,
@@ -777,7 +781,8 @@ function scorePackagingThumbnailCandidate(candidate, { performanceSummary, recen
 
 /** Pick the highest-scoring non-fatigued title & thumbnail candidate automatically. */
 export function selectOptimalPackaging(idea = {}, { performanceSummary = null, recentIdeas = [], isMeditation = false, excludedTitles = [] } = {}) {
-  let updated = { ...idea };
+  const isHindi = /[\u0900-\u097F]/.test(`${idea.title || ''} ${idea.spokenHook || ''}`);
+  let updated = isMeditation ? sanitizeMeditationIdea({ ...idea }, { isHindi }) : { ...idea };
   const titleCandidates = Array.isArray(idea.titleCandidates) ? idea.titleCandidates : [];
   if (titleCandidates.length) {
     let bestIndex = 0;
@@ -825,7 +830,7 @@ export function selectOptimalPackaging(idea = {}, { performanceSummary = null, r
       },
     };
   }
-  return updated;
+  return isMeditation ? sanitizeMeditationIdea(updated, { isHindi }) : updated;
 }
 
 export async function brainstormGrowthIdeas(channel, { count = 5, history = [], performance = [], useAi = true } = {}) {
@@ -842,12 +847,12 @@ export async function brainstormGrowthIdeas(channel, { count = 5, history = [], 
       : [channel.productionDefaults?.aspectRatio === '9:16' ? 'shorts' : 'landscape'];
     const ranges = channel.productionDefaults?.durationRanges || { shorts: { min: 20, max: 60 }, landscape: { min: 120, max: 600 } };
     const meditationRules = meditationChannel ? `
-MEDITATION CHANNEL RULES:
-- Every idea must be an actual guided practice, sleep session, breathing exercise, body scan, visualization, or practical mindfulness session—not a generic explainer about meditation.
-- Lead with the viewer's desired state, use case, practice type, and honest duration. Avoid fear, controversy, “hidden truth”, “mistake”, “wrong”, “trap”, “warning”, myths, scandals, and medical guarantees.
-- The spokenHook must begin the experience with a calming instruction or validating reassurance. Never use a high-pressure curiosity hook.
-- Build the narrativeArc as a safe guided progression: arrival, settling, coherent practice, intentional silence, and gentle close. Account for silence in the chosen duration.
-- Thumbnail concepts must feel calm and trustworthy: one focal subject or environment, natural relaxed posture, negative space, and at most three simple overlay words. Never use shock faces or danger styling.
+MEDITATION & SANCTUARY CHANNEL RULES:
+- Every idea must be a genuine guided meditation, calming affirmation session ("I am..." / soothing self-worth / sleep affirmations), sleep journey, breathing exercise, somatic body scan, or quiet mindfulness session—NEVER an educational explainer, documentary, "mistake" breakdown, or curiosity clickbait.
+- Lead with the viewer's desired peaceful state, practice type (Guided Meditation / Guided Affirmations / Sleep Journey / Breathwork / Body Scan), and honest duration. Strictly FORBID fear, controversy, "mistake", "hidden truth", "secret", "wrong", "blueprint", "three facts", "trap", "warning", myths, scandals, and medical guarantees.
+- The spokenHook must begin immediately with a soft calming sensory invitation or gentle affirmation. Never use a high-pressure curiosity hook or documentary contradiction.
+- Build the narrativeArc as a safe guided progression: arrival, settling, coherent meditation/affirmation/breath practice, intentional silence, and gentle close. Account for silence in the chosen duration.
+- Thumbnail concepts must feel serene, restorative, and warm: peaceful landscape, twilight horizon, quiet reflection, or calm human silhouette with generous negative space and 2-3 gentle words (or serene calm affirmation like "I AM AT PEACE", "BREATHE & REST", "PEACEFUL SLEEP"). Never use shock faces, clenched stress, or warning red styling.
 ` : '';
     const hindiRules = isHindiChannel ? `
 HINDI CHANNEL LANGUAGE RULES:
@@ -998,8 +1003,9 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
     const selected = selectOptimalPackaging(baseIdea, {
       performanceSummary, recentIdeas: history, isMeditation: meditationChannel, excludedTitles: chosenBatchTitles,
     });
-    chosenBatchTitles.push(selected.title);
-    return selected;
+    const finalIdea = meditationChannel ? sanitizeMeditationIdea(selected, { channel, isHindi: isHindiChannel }) : selected;
+    chosenBatchTitles.push(finalIdea.title);
+    return finalIdea;
   });
 
   const deduplicateBatch = (list, strictIntraBatch = true) => {
