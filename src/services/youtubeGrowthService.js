@@ -62,8 +62,16 @@ const BILINGUAL_CONCEPT_STEMS = new Map([
   ['focus', 'focus'], ['फोकस', 'focus'], ['ध्यान', 'focus'],
   ['stress', 'stress'], ['anxiety', 'stress'], ['तनाव', 'stress'], ['चिंता', 'stress'],
   ['decision', 'decision'], ['decisions', 'decision'], ['फैसले', 'decision'], ['निर्णय', 'decision'],
-  ['overthinking', 'overthink'], ['ओवरथिंकिंग', 'overthink'],
+  ['overthinking', 'overthink'], ['ओवरथिंकिंग', 'overthink'], ['rumination', 'overthink'], ['worry', 'overthink'],
   ['confidence', 'confidence'], ['आत्मविश्वास', 'confidence'], ['कॉन्फिडेंस', 'confidence'],
+  ['smart', 'smart'], ['intelligent', 'smart'], ['genius', 'smart'], ['clever', 'smart'], ['स्मार्ट', 'smart'], ['बुद्धिमान', 'smart'],
+  ['money', 'money'], ['wealth', 'money'], ['rich', 'money'], ['income', 'money'], ['पैसा', 'money'], ['अमीर', 'money'],
+  ['fear', 'fear'], ['afraid', 'fear'], ['scared', 'fear'], ['डर', 'fear'],
+  ['trust', 'trust'], ['loyalty', 'trust'], ['भरोसा', 'trust'],
+  ['memory', 'memory'], ['remember', 'memory'], ['forget', 'memory'], ['याद', 'memory'], ['भूलना', 'memory'],
+  ['success', 'success'], ['successful', 'success'], ['सफलता', 'success'],
+  ['failure', 'fail'], ['fail', 'fail'], ['failed', 'fail'], ['असफलता', 'fail'],
+  ['startup', 'business'], ['company', 'business'], ['business', 'business'], ['बिज़नेस', 'business'], ['कंपनी', 'business'],
 ]);
 const PILLAR_HINDI_MAP = new Map([
   ['human behavior', 'इंसानी व्यवहार'],
@@ -107,6 +115,11 @@ function isConceptDuplicate(left = {}, right = {}) {
   const leftKw = canonicalTokens(left.primaryKeyword || '');
   const rightKw = canonicalTokens(right.primaryKeyword || '');
   if (jaccardSets(leftKw, rightKw) >= 0.65 && jaccardSets(canonicalTokens(`${left.title || ''} ${left.spokenHook || ''}`), canonicalTokens(`${right.title || ''} ${right.spokenHook || ''}`)) >= 0.28) {
+    return true;
+  }
+  const leftArc = canonicalTokens(left.narrativeArc || '');
+  const rightArc = canonicalTokens(right.narrativeArc || '');
+  if (leftArc.size >= 5 && rightArc.size >= 5 && jaccardSets(leftArc, rightArc) >= 0.58) {
     return true;
   }
   return false;
@@ -378,27 +391,28 @@ function buildThumbnailCandidates(item, selectedConcept, fallbackVariant, { isHi
     ?? '').trim();
   const hindi = isHindi || /[\u0900-\u097F]/.test(`${item.title || ''} ${item.spokenHook || ''} ${selectedOverlayText}`);
   const hindiHookCue = String(item.spokenHook || item.whyThisIdea || '').split(/[।?!.,]+/)[0]?.trim().split(/\s+/).slice(0, 4).join(' ') || '';
+  const englishHookCue = String(item.spokenHook || item.whyThisIdea || '').split(/[.?!,]+/)[0]?.trim().split(/\s+/).slice(0, 4).join(' ').toUpperCase() || '';
   const tailoredFallbacks = item.meditationChannel ? [
     {
       concept: `One calm subject in a natural breathing posture, soft warm rim light, relaxed eyes, deep uncluttered negative space`,
       variant: 'calm_portrait',
-      overlayText: hindi ? (hindiHookCue || 'मन शांत करें') : 'QUIET YOUR MIND',
+      overlayText: hindi ? hindiHookCue : '',
     },
     {
       concept: `A peaceful twilight landscape that represents ${item.contentPillar || 'rest'}, single warm focal light source, no clutter`,
       variant: 'calm_environment',
-      overlayText: hindi ? 'गहरी नींद पाएं' : 'LET IT GO',
+      overlayText: '',
     },
   ] : [
     {
       concept: `Expressive close-up reaction confronting ${item.contentPillar || item.primaryKeyword || 'the central tension'}, strong rim lighting and clean dark bokeh separation`,
       variant: 'expressive_subject',
-      overlayText: hindi ? hindiHookCue : 'STOP MISSING THIS',
+      overlayText: hindi ? hindiHookCue : englishHookCue,
     },
     {
       concept: `Dramatic stark contrast around ${item.contentPillar || item.primaryKeyword || 'the outcome'}, crisp focal object in spotlight, dark negative space`,
       variant: 'object_closeup',
-      overlayText: hindi ? '' : 'THE HIDDEN COST',
+      overlayText: '',
     },
   ];
   const candidates = [
@@ -839,10 +853,11 @@ export function selectOptimalPackaging(idea = {}, { performanceSummary = null, r
   return isMeditation ? sanitizeMeditationIdea(updated, { isHindi }) : updated;
 }
 
-export async function brainstormGrowthIdeas(channel, { count = 5, history = [], performance = [], useAi = true } = {}) {
+export async function brainstormGrowthIdeas(channel, { count = 5, history = [], crossChannelHistory = [], performance = [], useAi = true } = {}) {
   const bounded = Math.max(1, Math.min(20, Number(count) || 5));
   const meditationChannel = isMeditationChannel(channel);
   const isHindiChannel = normalizeLanguageCode(channel.language) === 'hi';
+  const combinedHistory = [...history, ...crossChannelHistory];
   const performanceSummary = summarizeChannelPerformance(performance, history);
   const marketResearch = useAi ? await researchCurrentYouTubeMarket(channel) : [];
   let raw = null;
@@ -885,8 +900,8 @@ Supported video formats: ${supportedFormats.join(', ')}
 Duration mode: ${channel.productionDefaults?.durationMode || 'llm'}
 Shorts duration range: ${ranges.shorts.min}-${ranges.shorts.max} seconds
 Landscape duration range: ${ranges.landscape.min}-${ranges.landscape.max} seconds
-Avoid prior titles (DO NOT reuse or rephrase these): ${history.slice(0, 60).map((idea) => idea.title).join(' | ') || 'none'}
-Already covered keywords & mechanisms (DO NOT repeat these topics even with different wording or translated Hindi/English terms): ${[...new Set(history.map((idea) => idea.primaryKeyword).filter(Boolean))].slice(0, 40).join(' | ') || 'none'}
+Avoid prior titles (DO NOT reuse, translate, or rephrase any of these across your channels): ${combinedHistory.slice(0, 150).map((idea) => idea.title).filter(Boolean).join(' | ') || 'none'}
+Already covered keywords & mechanisms (DO NOT repeat these topics even with different wording or translated Hindi/English terms): ${[...new Set(combinedHistory.map((idea) => idea.primaryKeyword).filter(Boolean))].slice(0, 80).join(' | ') || 'none'}
 Prior opening hooks to avoid repeating: ${history.slice(0, 20).map((idea) => String(idea.spokenHook || '').slice(0, 80)).filter(Boolean).join(' | ') || 'none'}
 First-party performance evidence (JSON; empty means no evidence): ${JSON.stringify(performanceSummary)}
 Recent YouTube market evidence (JSON; search discovery is directional, not proof of demand): ${JSON.stringify(marketResearch)}
@@ -909,9 +924,9 @@ IDEATION RULES:
 Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrativeArc, contentPillar, retentionScore (1-100), format (landscape or shorts), durationSeconds, durationRationale, trafficStrategy (search_first, browse_first, or trending), primaryKeyword, competition (low/medium/high), searchVolumeTier (low/medium/high), trendDirection (rising/stable/declining), rpmTier (low/medium/high/premium), urgency (trending/evergreen/seasonal), compositeScore (4-40), thumbnailConcept, thumbnailCandidates, packagingExperiment {titleAngle, hookVariant, thumbnailVariant, hypothesis}, whyThisIdea, and evidenceSource. Return JSON only.`;
     try { raw = await callIdeaModel(prompt); } catch (error) { console.warn(`Idea model unavailable; using deterministic fallback: ${error.message}`); }
   }
-  const fallback = heuristicIdeas(channel, bounded, history, performanceSummary);
+  const fallback = heuristicIdeas(channel, bounded, combinedHistory, performanceSummary);
   const allowed = new Set((meditationChannel ? MEDITATION_HOOK_FORMULAS : GENERAL_HOOK_FORMULAS).map((item) => item.id));
-  const prior = new Set(history.map((idea) => idea.title.trim().toLowerCase()));
+  const prior = new Set(combinedHistory.map((idea) => String(idea.title || '').trim().toLowerCase()).filter(Boolean));
   const pickEnum = (value, choices, fallbackValue) => choices.includes(value) ? value : fallbackValue;
   const supportedFormats = channel.productionDefaults?.formats?.length
     ? channel.productionDefaults.formats
@@ -1020,6 +1035,7 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
       if (item.title.length < 5) continue;
       if (prior.has(item.title.toLowerCase())) continue;
       if (history.some((priorIdea) => isConceptDuplicate(item, priorIdea))) continue;
+      if (crossChannelHistory.some((siblingIdea) => titleSimilarity(item.title, siblingIdea.title) >= 0.55 || isConceptDuplicate(item, siblingIdea))) continue;
       if (strictIntraBatch ? kept.some((existing) => isConceptDuplicate(item, existing)) : kept.some((existing) => titleSimilarity(existing.title, item.title) >= 0.75)) continue;
       kept.push(item);
     }

@@ -277,12 +277,33 @@ test('thumbnail planner creates high-CTR curiosity specs and validation rejects 
   assert.equal(truncatedHindi.valid, false);
   assert.ok(truncatedHindi.issues.some((i) => i.code === 'thumbnail_dangling_phrase' || i.code === 'thumbnail_generic_copy'));
 
-  const sixWordHindi = validateThumbnailConcept({
-    thumbnailText: 'मुँह खुलने से पहले रुक जाइए',
+  // Accept complete grammatically finished Hindi phrases (up to 7 words / 44 chars) while rejecting 8+ word bloat or truncated clauses
+  const completeSixWordHindi = validateThumbnailConcept({
+    thumbnailText: 'बात दिल से क्यों लगती है?',
+    visualConcept: 'Young man awake in dark bedroom lit by phone screen, clean negative space left',
+  }, { title: 'कुछ लोग हर चीज़ पर ज़्यादा सोचते क्यों हैं?', language: 'hi' });
+  assert.equal(completeSixWordHindi.valid, true);
+
+  const completeSevenWordHindi = validateThumbnailConcept({
+    thumbnailText: 'क्या आपको छोटा महसूस हो रहा है?',
+    visualConcept: 'Person seated quietly at edge of bed in dim blue room, dramatic rim light left',
+  }, { title: 'आत्मविश्वास कम होने के पीछे असली मनोविज्ञान', language: 'hi' });
+  assert.equal(completeSevenWordHindi.valid, true);
+
+  const completeWaitingHindi = validateThumbnailConcept({
+    thumbnailText: 'रुकिए, अभी कुछ होने वाला है',
+    visualConcept: 'Tense face in dramatic warm side light against dark left negative space',
+  }, { title: 'गुस्से से पहले के 10 सेकंड', language: 'hi' });
+  assert.equal(completeWaitingHindi.valid, true);
+
+  assert.equal(splitThumbnailTextLines('क्या आपको छोटा महसूस हो रहा है?', { maxLines: 3, maxWords: 8 }).join(' '), 'क्या आपको छोटा महसूस हो रहा है?');
+
+  const eightWordHindi = validateThumbnailConcept({
+    thumbnailText: 'हर समय मुँह खुलने से पहले सोच कर रुक जाइए',
     visualConcept: 'Person raising hand near lips in moody rim light, dark background left',
   }, { title: 'गुस्से से पहले के 10 सेकंड', language: 'hi' });
-  assert.equal(sixWordHindi.valid, false);
-  assert.ok(sixWordHindi.issues.some((i) => i.code === 'thumbnail_text_too_long'));
+  assert.equal(eightWordHindi.valid, false);
+  assert.ok(eightWordHindi.issues.some((i) => i.code === 'thumbnail_text_too_long'));
 
   const truncatedEnglish = validateThumbnailConcept({
     thumbnailText: 'BEFORE YOU START GOING TO',

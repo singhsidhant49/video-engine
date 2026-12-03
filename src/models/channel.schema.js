@@ -58,7 +58,7 @@ export const AutomationSettingsSchema = z.object({
   nextRetryAt: z.string().datetime().nullable().default(null),
 }).strict();
 
-export const ChannelProfileSchema = z.object({
+const BaseChannelProfileSchema = z.object({
   id: Slug,
   name: z.string().trim().min(2).max(120),
   handle: z.string().trim().max(100).default(''),
@@ -89,7 +89,17 @@ export const ChannelProfileSchema = z.object({
   updatedAt: z.string().datetime(),
 }).strict();
 
-export const ChannelInputSchema = ChannelProfileSchema.omit({
+export const ChannelProfileSchema = BaseChannelProfileSchema.transform((channel) => {
+  const defaults = channel.productionDefaults || {};
+  const ct = String(defaults.contentType || 'auto').toLowerCase();
+  const sct = Array.isArray(defaults.supportedContentTypes) ? defaults.supportedContentTypes : ['explainer'];
+  if (ct !== 'auto' && ct !== 'explainer' && sct.length === 1 && sct[0] === 'explainer') {
+    return { ...channel, productionDefaults: { ...defaults, supportedContentTypes: [ct] } };
+  }
+  return channel;
+});
+
+export const ChannelInputSchema = BaseChannelProfileSchema.omit({
   createdAt: true, updatedAt: true, youtube: true,
 }).extend({
   id: Slug.optional(),

@@ -25,10 +25,10 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
   const textRight = !isVertical && concept.layout === 'text_right_subject_left';
   const noText = concept.textMode === 'none';
   const overlayText = String(concept.thumbnailText || concept.overlayText || '').trim();
-  const fallbackText = String(concept.primarySubject || concept.mainSubject || packageData?.title || 'STOP MISSING THIS').split(/\s+/).slice(0, 4).join(' ');
+  const fallbackText = String(concept.primarySubject || concept.mainSubject || packageData?.title || '').split(/\s+/).slice(0, 4).join(' ');
   const copy = overlayText || fallbackText;
   const hasIndic = /[\u0900-\u0D7F]/.test(copy);
-  const textLines = noText ? [] : splitThumbnailTextLines(copy, { maxLines: 3, maxWords: 5 });
+  const textLines = noText ? [] : splitThumbnailTextLines(copy, { maxLines: 3, maxWords: 8 });
   const longestLine = Math.max(...textLines.map((line) => line.length), 1);
   const lineCount = textLines.length || 1;
   // Boost 9:16 text size significantly so vertical Shorts thumbs stay legible on mobile feeds

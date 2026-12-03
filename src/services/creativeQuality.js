@@ -67,6 +67,13 @@ export function conciseThumbnailText(value, { maxWords = 4, maxCharacters = 28 }
     }
     selected.push(word);
   }
+  const DANGLING_EXTRACT_END = new Set([
+    'a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'into', 'of', 'on', 'or', 'the', 'to', 'with',
+    'का', 'की', 'के', 'में', 'से', 'को', 'पर', 'ने', 'और', 'या', 'वाला', 'वाली', 'वाले', 'रहा', 'रही', 'होने', 'करने',
+  ]);
+  while (selected.length > 2 && DANGLING_EXTRACT_END.has(selected.at(-1).toLowerCase())) {
+    selected.pop();
+  }
   return (selected.length ? selected.join(' ') : source[0] || '').toLocaleUpperCase('en-US');
 }
 

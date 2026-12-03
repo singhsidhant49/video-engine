@@ -787,3 +787,27 @@ test('scheduler treats queue backpressure as a short retry without locking out c
   assert.equal(savedChannel.automation.consecutiveFailures, 0);
   assert.ok(savedChannel.automation.nextRetryAt);
 });
+
+test('channel brainstorm deduplicates against sibling channels and meditation schema sets supportedContentTypes cleanly', async (t) => {
+  const medChannel = channel({
+    id: 'new-meditation-ch',
+    niche: 'Meditation & Affirmations',
+    productionDefaults: { contentType: 'meditation' },
+  });
+  assert.deepEqual(medChannel.productionDefaults.supportedContentTypes, ['meditation']);
+
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cross-dedup-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const store = new ChannelStore({ rootDir: root });
+  await store.init();
+  const chA = channel({ id: 'psych-a', niche: 'Psychology', contentPillars: ['Overthinking', 'Habits'] });
+  const chB = channel({ id: 'psych-b', niche: 'Psychology', contentPillars: ['Overthinking', 'Habits'] });
+  await store.putChannel('acct-a', chA);
+  await store.putChannel('acct-a', chB);
+
+  const director = new ChannelDirectorService({ store, videoService: {} });
+  const batchA = await director.brainstorm('acct-a', 'psych-a', { count: 4, useAi: false });
+  const batchB = await director.brainstorm('acct-a', 'psych-b', { count: 4, useAi: false });
+  const titlesA = new Set(batchA.map((i) => i.title.toLowerCase()));
+  assert.ok(batchB.every((i) => !titlesA.has(i.title.toLowerCase())), 'Sibling channel brainstorm should not reuse exact titles from sibling channel');
+});

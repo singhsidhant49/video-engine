@@ -80,17 +80,17 @@ export function generateVideoPackage(plan, timeline, options = {}) {
   const hookText = suppliedOverlayCopy[0]
     || conciseThumbnailText(hook.text?.headline || hook.emphasis || title)
     || conciseThumbnailText(topic)
-    || (isHindi ? 'असली कारण समझें' : 'STOP MISSING THIS');
+    || '';
   const tensionCandidate = suppliedOverlayCopy.find((copy) => copy !== hookText)
     || conciseThumbnailText(hook.narration || title)
     || conciseThumbnailText(topic);
   const tensionText = tensionCandidate && tensionCandidate !== hookText
     ? tensionCandidate
-    : conciseThumbnailText(topic, { maxWords: 4 }) || (isHindi ? 'असली फर्क देखें' : 'THE HIDDEN COST');
+    : conciseThumbnailText(topic, { maxWords: 4 }) || hookText;
   const payoffText = statistic
     ? conciseThumbnailText(`${statistic.data.value}${statistic.data.suffix || ''} ${statistic.data.label || ''}`, { maxWords: 4 })
     : conciseThumbnailText(payoff.text?.headline || payoff.emphasis || payoff.narration || title, { maxWords: 4 });
-  const resolvedPayoffText = payoffText || conciseThumbnailText(topic, { maxWords: 4 }) || (isHindi ? 'सही रास्ता चुनें' : 'NOBODY SEES THIS');
+  const resolvedPayoffText = payoffText || conciseThumbnailText(topic, { maxWords: 4 }) || hookText;
 
   // 1. Generate 3 High-CTR Thumbnail Concepts with structured fields + validation
   const baseHook = hook.narration || metadata.spokenHook || title;
@@ -311,10 +311,12 @@ export async function enhanceVideoPackageWithThumbnails({
     ? 'deep calm relief and safety'
     : (plan.scenes?.[0]?.tone || metadata.titleAngle || 'curiosity and immediate stakes');
 
+  const scriptSummary = (plan.scenes || []).map((s) => s.narration).filter(Boolean).slice(0, 4).join(' ').slice(0, 500);
   const planned = await planThumbnailConcepts({
     title,
     topic,
     hook,
+    scriptSummary,
     audiencePainDesire,
     emotionalAngle,
     niche: plan.niche || channelProfile?.niche || '',
@@ -328,8 +330,9 @@ export async function enhanceVideoPackageWithThumbnails({
 
   // Only keep explicit manual/user-edited custom overlayText when the user
   // deliberately edited packaging AND it satisfies strict click/curiosity rules.
+  const isHindiManual = String(language || 'en').toLowerCase().startsWith('hi') || /[\u0900-\u097F]/.test(`${title} ${metadata.thumbnailOverlayText || ''}`);
   const manualOverride = metadata.packagingEdited && metadata.thumbnailOverlayText
-    ? sanitizeCuratedThumbnailText(metadata.thumbnailOverlayText, { maxWords: 5, language })
+    ? sanitizeCuratedThumbnailText(metadata.thumbnailOverlayText, { maxWords: isHindiManual ? 7 : 5, maxCharacters: isHindiManual ? 44 : 34, language })
     : '';
   const manualOverrideCheck = manualOverride
     ? validateThumbnailConcept({ ...planned[0], thumbnailText: manualOverride, overlayText: manualOverride }, { title, topic, hook, language, meditation })

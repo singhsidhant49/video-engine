@@ -11,11 +11,17 @@ export class ChannelDirectorService {
   async brainstorm(ownerId, channelId, { count = 5, useAi = true, autoApprove = false } = {}) {
     const channel = await this.store.getChannel(ownerId, channelId);
     if (!channel) throw Object.assign(new Error('Channel not found'), { status: 404, code: 'CHANNEL_NOT_FOUND' });
-    const [history, performance] = await Promise.all([
+    const [history, performance, siblingChannels] = await Promise.all([
       this.store.listIdeas(ownerId, channelId),
       typeof this.store.listPerformance === 'function' ? this.store.listPerformance(ownerId, channelId, { limit: 100 }) : [],
+      typeof this.store.listChannels === 'function' ? this.store.listChannels(ownerId).catch(() => []) : [],
     ]);
-    const generated = await brainstormGrowthIdeas(channel, { count, history, performance, useAi });
+    const crossChannelHistory = (await Promise.all(
+      siblingChannels
+        .filter((sibling) => sibling?.id && sibling.id !== channelId)
+        .map((sibling) => this.store.listIdeas(ownerId, sibling.id).catch(() => [])),
+    )).flat();
+    const generated = await brainstormGrowthIdeas(channel, { count, history, crossChannelHistory, performance, useAi });
     const ideas = [];
     for (const item of generated) {
       const timestamp = now();
@@ -117,13 +123,11 @@ ${scriptContract}`;
     let idea = loadedIdea;
     if (!channel || !idea || idea.channelId !== channelId) throw Object.assign(new Error('Idea not found'), { status: 404, code: 'IDEA_NOT_FOUND' });
     if (!['draft', 'approved', 'failed'].includes(idea.status)) throw Object.assign(new Error(`Idea cannot be produced while ${idea.status}`), { status: 409, code: 'IDEA_NOT_PRODUCIBLE' });
+    const existingHistory = typeof this.store.listIdeas === 'function' ? await this.store.listIdeas(ownerId, channelId) : [];
+    const otherIdeas = existingHistory.filter((item) => item.id !== idea.id);
     if (!idea.packagingEdited && (idea.titleCandidates?.length || idea.thumbnailCandidates?.length)) {
-      const [history, performance] = await Promise.all([
-        typeof this.store.listIdeas === 'function' ? this.store.listIdeas(ownerId, channelId) : [],
-        typeof this.store.listPerformance === 'function' ? this.store.listPerformance(ownerId, channelId, { limit: 100 }) : [],
-      ]);
-      const otherIdeas = history.filter((item) => item.id !== idea.id);
-      const performanceSummary = summarizeChannelPerformance(performance, history);
+      const performance = typeof this.store.listPerformance === 'function' ? await this.store.listPerformance(ownerId, channelId, { limit: 100 }) : [];
+      const performanceSummary = summarizeChannelPerformance(performance, existingHistory);
       const isMeditation = isMeditationChannel(channel);
       idea = selectOptimalPackaging(idea, {
         performanceSummary,
@@ -133,6 +137,16 @@ ${scriptContract}`;
       });
       if (isMeditation) {
         idea = sanitizeMeditationIdea(idea, { channel, isHindi: normalizeLanguageCode(channel.language) === 'hi' });
+      }
+    }
+    if (idea.status !== 'failed') {
+      const normalizedTitle = String(idea.title || '').trim().toLowerCase();
+      const activeDuplicate = otherIdeas.find((other) => (
+        ['queued', 'producing', 'ready', 'publishing', 'published'].includes(other.status)
+        && String(other.title || '').trim().toLowerCase() === normalizedTitle
+      ));
+      if (activeDuplicate) {
+        throw Object.assign(new Error(`A video with the title "${idea.title}" already exists in production or published state`), { status: 409, code: 'DUPLICATE_ACTIVE_IDEA' });
       }
     }
     let created;
