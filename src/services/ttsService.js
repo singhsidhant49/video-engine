@@ -136,6 +136,99 @@ export async function requestKokoroSpeech({
   );
 }
 
+/** Resolve Kokoro's word-timestamp endpoint (`/dev/captioned_speech`) from the speech URL. */
+export function resolveKokoroCaptionedUrl(speechUrl = config.kokoro.url) {
+  const override = String(process.env.KOKORO_CAPTIONED_SPEECH_URL || '').trim();
+  if (override) {
+    if (/^(false|off|disabled|none|0)$/i.test(override)) return null;
+    return override;
+  }
+  const clean = String(speechUrl || '').trim();
+  if (/\/v1\/audio\/speech\/?$/i.test(clean)) {
+    return clean.replace(/\/v1\/audio\/speech\/?$/i, '/dev/captioned_speech');
+  }
+  return null;
+}
+
+/** Re-encode Kokoro streaming WAV to standard RIFF bounds and sanitize returned word timestamps. */
+export function normalizeKokoroWavAndTimestamps(rawBuffer, rawTimestamps = []) {
+  const wav = new WaveFile(rawBuffer);
+  wav.toBitDepth('32f');
+  const decoded = wav.getSamples(false, Float32Array);
+  const samples = Array.isArray(decoded) ? decoded[0] : decoded;
+  const sampleRate = wav.fmt.sampleRate || 24000;
+  const rawDuration = samples.length / sampleRate;
+
+  const cleanWav = new WaveFile();
+  cleanWav.fromScratch(1, sampleRate, '32f', samples);
+  cleanWav.toBitDepth('16');
+
+  const wordTimestamps = [];
+  for (const item of Array.isArray(rawTimestamps) ? rawTimestamps : []) {
+    const text = String(item?.word ?? item?.text ?? '').trim();
+    const rawStart = Number(item?.start_time ?? item?.start);
+    const rawEnd = Number(item?.end_time ?? item?.end);
+    if (!text || !/[\p{L}\p{M}\p{N}]/u.test(text) || !Number.isFinite(rawStart)) continue;
+    const prevEnd = wordTimestamps.length ? wordTimestamps[wordTimestamps.length - 1].end : 0;
+    const start = Math.max(prevEnd, Math.max(0, Math.min(rawDuration, rawStart)));
+    const end = Math.max(start + 0.01, Math.min(rawDuration, Number.isFinite(rawEnd) ? rawEnd : start + 0.25));
+    wordTimestamps.push({
+      text,
+      start: Number(start.toFixed(4)),
+      end: Number(end.toFixed(4)),
+    });
+  }
+
+  return {
+    rawBuffer: Buffer.from(cleanWav.toBuffer()),
+    wordTimestamps,
+    sampleRate,
+    rawDuration,
+  };
+}
+
+/** Request WAV audio + native word timestamps via `/dev/captioned_speech`, falling back to `/v1/audio/speech`. */
+export async function requestKokoroCaptionedOrSpeech({
+  url = config.kokoro.url,
+  payload,
+  signal,
+  timeoutMs,
+  fetchImpl = globalThis.fetch,
+  withWordTimestamps = true,
+}) {
+  const captionedUrl = withWordTimestamps ? resolveKokoroCaptionedUrl(url) : null;
+  if (captionedUrl) {
+    try {
+      const response = await requestKokoroSpeech({
+        url: captionedUrl,
+        signal,
+        timeoutMs,
+        fetchImpl,
+        payload: {
+          ...payload,
+          response_format: 'wav',
+          stream: false,
+        },
+      });
+      const data = await response.json();
+      if (typeof data?.audio === 'string' && data.audio.length > 0 && Array.isArray(data?.timestamps) && data.timestamps.length > 0) {
+        const decoded = Buffer.from(data.audio, 'base64');
+        const normalized = normalizeKokoroWavAndTimestamps(decoded, data.timestamps);
+        if (normalized.wordTimestamps.length > 0) {
+          return { rawBuffer: normalized.rawBuffer, wordTimestamps: normalized.wordTimestamps, captioned: true };
+        }
+      }
+    } catch (error) {
+      if (error?.name === 'AbortError' || signal?.aborted) throw error;
+      console.warn(`⚠️  Kokoro /dev/captioned_speech unavailable (${error.message}); falling back to /v1/audio/speech.`);
+    }
+  }
+
+  const response = await requestKokoroSpeech({ url, signal, timeoutMs, fetchImpl, payload });
+  const rawBuffer = Buffer.from(await response.arrayBuffer());
+  return { rawBuffer, wordTimestamps: [], captioned: false };
+}
+
 /** Split long narration at paragraph/sentence boundaries for reliable TTS. */
 export function splitTtsText(text, maxChars = TTS_CHUNK_CHARS) {
   const clean = String(text || '').replace(/\r\n/g, '\n').trim();
@@ -194,9 +287,9 @@ function detectSpeechSampleBounds(samples, sampleRate = 24000, threshold = 0.008
 }
 
 function trimEdgeSilenceAndFade(samples, sampleRate = 24000) {
-  if (!samples?.length) return samples;
+  if (!samples?.length) return { samples, trimmedStartSec: 0 };
   const { firstSample, lastSample } = detectSpeechSampleBounds(samples, sampleRate);
-  if (lastSample <= firstSample) return samples;
+  if (lastSample <= firstSample) return { samples, trimmedStartSec: 0 };
   const sliced = new Float32Array(samples.subarray(firstSample, lastSample + 1));
   const fadeSamples = Math.min(Math.floor(sliced.length / 4), Math.round(sampleRate * 0.006));
   for (let i = 0; i < fadeSamples; i++) {
@@ -204,10 +297,13 @@ function trimEdgeSilenceAndFade(samples, sampleRate = 24000) {
     sliced[i] *= gain;
     sliced[sliced.length - 1 - i] *= gain;
   }
-  return sliced;
+  return {
+    samples: sliced,
+    trimmedStartSec: Number((firstSample / sampleRate).toFixed(4)),
+  };
 }
 
-async function joinWavFiles(files, gapMs = 220, silenceMs = 500, texts = []) {
+async function joinWavFiles(files, gapMs = 220, silenceMs = 500, texts = [], chunkWordTimestamps = []) {
   const tracks = [];
   let sampleRate = null;
   let totalSamples = 0;
@@ -220,20 +316,22 @@ async function joinWavFiles(files, gapMs = 220, silenceMs = 500, texts = []) {
     if (wav.fmt.sampleRate !== sampleRate) throw new Error('Kokoro returned inconsistent sample rates across TTS chunks');
     // Trim Kokoro's variable leading/trailing silence and add a click-free fade
     // so every chunk join has the exact, clean, consistent breath cadence.
-    const samples = trimEdgeSilenceAndFade(rawSamples, sampleRate);
-    tracks.push(samples);
-    totalSamples += samples.length;
+    const trimmed = trimEdgeSilenceAndFade(rawSamples, sampleRate);
+    tracks.push(trimmed);
+    totalSamples += trimmed.samples.length;
   }
   const gapSamples = Math.max(0, Math.round((sampleRate || 0) * gapMs / 1000));
   const joined = new Float32Array(totalSamples + gapSamples * Math.max(0, tracks.length - 1));
   const segments = [];
+  const words = [];
   let offset = 0;
   for (let trackIndex = 0; trackIndex < tracks.length; trackIndex++) {
-    const samples = tracks[trackIndex];
+    const { samples, trimmedStartSec } = tracks[trackIndex];
     joined.set(samples, offset);
-    const segStartSec = offset / (sampleRate || 24000);
-    const segDurSec = samples.length / (sampleRate || 24000);
-    const bounds = detectSpeechSampleBounds(samples, sampleRate || 24000);
+    const sr = sampleRate || 24000;
+    const segStartSec = offset / sr;
+    const segDurSec = samples.length / sr;
+    const bounds = detectSpeechSampleBounds(samples, sr);
     segments.push({
       text: texts[trackIndex] || '',
       startSec: Number(segStartSec.toFixed(4)),
@@ -241,13 +339,23 @@ async function joinWavFiles(files, gapMs = 220, silenceMs = 500, texts = []) {
       speechStartSec: Number((segStartSec + bounds.speechStartSec).toFixed(4)),
       speechEndSec: Number((segStartSec + bounds.speechEndSec).toFixed(4)),
     });
+    const trackWords = Array.isArray(chunkWordTimestamps[trackIndex]) ? chunkWordTimestamps[trackIndex] : [];
+    for (const w of trackWords) {
+      const localStart = Math.max(0, Math.min(segDurSec - 0.01, Number(w.start) - trimmedStartSec));
+      const localEnd = Math.max(localStart + 0.01, Math.min(segDurSec, Number(w.end) - trimmedStartSec));
+      words.push({
+        text: w.text,
+        start: Number((segStartSec + localStart).toFixed(4)),
+        end: Number((segStartSec + localEnd).toFixed(4)),
+      });
+    }
     offset += samples.length;
     if (trackIndex < tracks.length - 1) offset += gapSamples;
   }
   const output = new WaveFile();
   output.fromScratch(1, sampleRate, '32f', joined);
   output.toBitDepth('16');
-  return { buffer: appendWavSilence(Buffer.from(output.toBuffer()), silenceMs), segments };
+  return { buffer: appendWavSilence(Buffer.from(output.toBuffer()), silenceMs), segments, words };
 }
 
 /**
@@ -307,12 +415,18 @@ export async function generateSpeech({
   await fs.mkdir(dir, { recursive: true });
   const wavFile = outputFile.replace(/\.mp3$/i, '.wav');
   const segmentsSidecar = `${wavFile}.segments.json`;
+  const wordsSidecar = `${wavFile}.words.json`;
   const chunkMaxChars = segmentTiming ? 240 : TTS_CHUNK_CHARS;
 
   // Check TTS Cache (Milestone 12) keyed on normalized spoken text
   const cached = await ttsCache.get({ text: spokenText, voice, speed });
   if (cached.hit && cached.wavPath) {
     let copiedSegments = false;
+    let copiedWords = false;
+    try {
+      await fs.copyFile(`${cached.wavPath}.words.json`, wordsSidecar);
+      copiedWords = true;
+    } catch {}
     if (segmentTiming) {
       const cachedSegPath = `${cached.wavPath}.segments.json`;
       try {
@@ -320,11 +434,16 @@ export async function generateSpeech({
         copiedSegments = true;
       } catch {}
     }
-    if (!segmentTiming || copiedSegments || splitTtsText(spokenText, chunkMaxChars).length <= 1) {
+    const isMultiChunk = splitTtsText(spokenText, chunkMaxChars).length > 1;
+    if (copiedWords || !segmentTiming || (copiedSegments && !isMultiChunk) || !isMultiChunk) {
       await fs.copyFile(cached.wavPath, wavFile);
       await fs.copyFile(cached.wavPath, outputFile);
+      let cachedWords = [];
+      if (copiedWords) {
+        try { cachedWords = JSON.parse(await fs.readFile(wordsSidecar, 'utf8')); } catch {}
+      }
       console.log(`⚡ Reused cached Kokoro TTS audio (${(cached.size / 1024).toFixed(1)} KB) -> ${outputFile}`);
-      return { filePath: outputFile, wavPath: wavFile, success: true, cached: true };
+      return { filePath: outputFile, wavPath: wavFile, words: cachedWords, wordsFile: copiedWords ? wordsSidecar : null, success: true, cached: true };
     }
   }
 
@@ -335,6 +454,7 @@ export async function generateSpeech({
     console.log(`Long-form narration: generating ${chunks.length} bounded TTS chunks...`);
     const chunkFiles = [];
     const chunkWavFiles = [];
+    const chunkWordTimestamps = [];
     try {
       for (let index = 0; index < chunks.length; index++) {
         const chunkFile = path.join(dir, `.tts-chunk-${String(index + 1).padStart(4, '0')}.mp3`);
@@ -342,21 +462,30 @@ export async function generateSpeech({
           text: chunks[index], outputFile: chunkFile, voice, speed, format, language,
           silenceMs: 0, segmentTiming: false, signal,
         });
-        chunkFiles.push(chunkFile, generated.wavPath);
+        chunkFiles.push(chunkFile, generated.wavPath, ...(generated.wordsFile ? [generated.wordsFile] : []));
         chunkWavFiles.push(generated.wavPath);
+        chunkWordTimestamps.push(Array.isArray(generated.words) ? generated.words : []);
       }
-      const { buffer, segments } = await joinWavFiles(chunkWavFiles, effectiveGapMs, effectiveSilenceMs, chunks);
+      const { buffer, segments, words } = await joinWavFiles(chunkWavFiles, effectiveGapMs, effectiveSilenceMs, chunks, chunkWordTimestamps);
       await fs.writeFile(wavFile, buffer);
       await fs.writeFile(outputFile, buffer);
+      if (words.length > 0) {
+        await fs.writeFile(wordsSidecar, JSON.stringify(words, null, 2));
+      }
       if (segmentTiming) {
         await fs.writeFile(segmentsSidecar, JSON.stringify(segments, null, 2));
       }
-      const cacheEntry = await ttsCache.set({ text: spokenText, voice, speed }, buffer);
-      if (segmentTiming && cacheEntry?.wavPath) {
-        await fs.writeFile(`${cacheEntry.wavPath}.segments.json`, JSON.stringify(segments, null, 2)).catch(() => {});
+      const cachedWavPath = await ttsCache.set({ text: spokenText, voice, speed }, buffer);
+      if (cachedWavPath) {
+        if (words.length > 0) {
+          await fs.writeFile(`${cachedWavPath}.words.json`, JSON.stringify(words, null, 2)).catch(() => {});
+        }
+        if (segmentTiming) {
+          await fs.writeFile(`${cachedWavPath}.segments.json`, JSON.stringify(segments, null, 2)).catch(() => {});
+        }
       }
       console.log(`Joined ${chunks.length} narration chunks (${(buffer.length / 1024 / 1024).toFixed(1)} MB) -> ${outputFile}`);
-      return { filePath: outputFile, wavPath: wavFile, segments, segmentsFile: segmentTiming ? segmentsSidecar : null, success: true, cached: false, chunks: chunks.length };
+      return { filePath: outputFile, wavPath: wavFile, segments, segmentsFile: segmentTiming ? segmentsSidecar : null, words, wordsFile: words.length > 0 ? wordsSidecar : null, success: true, cached: false, chunks: chunks.length };
     } finally {
       await Promise.all([...new Set(chunkFiles)].map((file) => fs.rm(file, { force: true }).catch(() => {})));
     }
@@ -367,34 +496,38 @@ export async function generateSpeech({
   try {
     const kokoroInput = formatKokoroSpeechInput(spokenText, { language });
     const timeoutMs = Math.min(15 * 60_000, Math.max(120_000, kokoroInput.length * 45));
-    // Fetch raw WAV from Kokoro for instant zero-loss Whisper alignment
-    const response = await requestKokoroSpeech({
+    // Fetch raw WAV + exact word timestamps from Kokoro when /dev/captioned_speech is available.
+    const { rawBuffer, wordTimestamps } = await requestKokoroCaptionedOrSpeech({
       url: config.kokoro.url,
       signal,
       timeoutMs,
       payload: {
-          model: 'kokoro',
-          input: kokoroInput,
-          voice: voice,
-          response_format: 'wav',
-          speed: speed,
+        model: 'kokoro',
+        input: kokoroInput,
+        voice: voice,
+        response_format: 'wav',
+        speed: speed,
       },
     });
 
-    const arrayBuffer = await response.arrayBuffer();
-    const rawBuffer = Buffer.from(arrayBuffer);
     const buffer = appendWavSilence(rawBuffer, effectiveSilenceMs);
 
     await fs.writeFile(wavFile, buffer);
     // Also save MP3 destination (or write buffer)
     await fs.writeFile(outputFile, buffer);
+    if (wordTimestamps.length > 0) {
+      await fs.writeFile(wordsSidecar, JSON.stringify(wordTimestamps, null, 2));
+    }
     
     // Cache for future runs
-    await ttsCache.set({ text: spokenText, voice, speed }, buffer);
+    const cachedWavPath = await ttsCache.set({ text: spokenText, voice, speed }, buffer);
+    if (cachedWavPath && wordTimestamps.length > 0) {
+      await fs.writeFile(`${cachedWavPath}.words.json`, JSON.stringify(wordTimestamps, null, 2)).catch(() => {});
+    }
 
     console.log(`🔊 Voiceover saved successfully (${(buffer.length / 1024).toFixed(1)} KB) -> ${outputFile}`);
 
-    return { filePath: outputFile, wavPath: wavFile, success: true, cached: false };
+    return { filePath: outputFile, wavPath: wavFile, words: wordTimestamps, wordsFile: wordTimestamps.length > 0 ? wordsSidecar : null, success: true, cached: false };
   } catch (error) {
     console.error('❌ Kokoro TTS error:', error.message);
     throw error;

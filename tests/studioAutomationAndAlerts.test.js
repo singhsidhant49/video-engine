@@ -24,7 +24,7 @@ import { generateThumbnailHeroImage } from '../src/services/thumbnailImageServic
 import { normalizeSelectedVoice, resolveProductionProfile } from '../src/config/videoBrief.js';
 import { formatKokoroSpeechInput, normalizeTextForTts, splitTtsText } from '../src/services/ttsService.js';
 import { simplifyComplexHindiProse } from '../src/audio/ttsTextNormalizer.js';
-import { normalizeToken, tokenizeScript, estimateTimingFromSegments } from '../src/services/alignmentService.js';
+import { normalizeToken, tokenizeScript, estimateTimingFromSegments, buildCaptionChunks } from '../src/services/alignmentService.js';
 import { resolveWhisperPolicy } from '../src/services/audioAnalysisService.js';
 import { deterministicCompress, narrationCompletenessIssues, normalizePlan, validateContentQuality } from '../src/services/aiDirectorService.js';
 import { conciseThumbnailText, scoreHookQuality } from '../src/services/creativeQuality.js';
@@ -454,13 +454,36 @@ test('Hindi pipeline support preserves Devanagari scripts, voices, alignment, an
   assert.equal(classifyMeditationPause('अपने कंधों को पूरी तरह ढीला छोड़ दें।'), 'BODY_SCAN');
 
   // Segment-timed alignment locks each sentence's words into its real spoken window without long-form drift
-  const segScript = tokenizeScript('पहला छोटा वाक्य। दूसरा थोड़ा लंबा वाक्य यहाँ आता है।');
+  const segScript = tokenizeScript('पहला छोटा वाक्य। यह आत्म-विनाश नहीं, दूसरा वाक्य यहाँ आता है।');
   const segWords = estimateTimingFromSegments(segScript, [
     { text: 'पहला छोटा वाक्य।', startSec: 0, speechStartSec: 0.1, speechEndSec: 1.4, endSec: 1.5 },
-    { text: 'दूसरा थोड़ा लंबा वाक्य यहाँ आता है।', startSec: 1.62, speechStartSec: 1.7, speechEndSec: 4.9, endSec: 5.0 },
+    { text: 'यह आत्म विनाश नहीं, दूसरा वाक्य यहाँ आता है।', startSec: 1.62, speechStartSec: 1.7, speechEndSec: 4.9, endSec: 5.0 },
   ], 5.5);
   assert.ok(segWords[0].start >= 0.09 && segWords[2].end <= 1.5);
   assert.ok(segWords[3].start >= 1.69 && segWords.at(-1).end <= 4.95);
+
+  // Hindi caption chunking never leaves a lonely 1-word "हैं।" trailing chunk after a full clause
+  const hiChunkScript = tokenizeScript('तो हम ही उसे खराब कर देते हैं।');
+  hiChunkScript.forEach((w, idx) => {
+    w.start = idx * 0.25;
+    w.end = idx * 0.25 + 0.22;
+  });
+  const hiChunks = buildCaptionChunks(hiChunkScript, 30, { maxWords: 7, maxChars: 42 });
+  assert.equal(hiChunks.length, 1);
+  assert.equal(hiChunks[0].words.at(-1).text, 'हैं।');
+
+  // Single-sentence Hindi deterministic compression strips optional discourse lead-in filler safely
+  const singleSentenceHindi = {
+    language: 'hi',
+    scenes: [
+      { id: 's1', purpose: 'hook', importance: 5, narration: 'क्या आप यह बात जानते हैं?' },
+      { id: 's2', purpose: 'explain', importance: 2, narration: 'लेकिन सबसे बड़ी बात यह है कि आपकी अपनी हालत ही तय करती है कि आप दूसरों को कैसे देखते हैं।' },
+      { id: 's3', purpose: 'payoff', importance: 5, narration: 'अपनी हालत शांत रखें।' },
+    ],
+  };
+  const trimmedHindi = deterministicCompress(singleSentenceHindi, 20);
+  assert.equal(narrationCompletenessIssues(trimmedHindi.scenes).length, 0);
+  assert.equal(trimmedHindi.scenes[1].narration.startsWith('आपकी अपनी हालत'), true);
 
   // Hindi landscape profile uses calibrated faster particle word rate & detects filler across later scenes
   const hiNarrationProfile = resolveNarrationProfile({ contentType: 'psychology', format: 'landscape', language: 'hi' });

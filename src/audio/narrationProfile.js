@@ -118,7 +118,7 @@ export function resolveNarrationProfile({
   const speechRateWps = meditation
     ? (isShorts ? Number((2.10 * speed).toFixed(2)) : Number((1.55 * speed).toFixed(2)))
     : isShorts
-      ? Number(((isHindi ? 2.58 : 2.55) * speed).toFixed(2))
+      ? Number(((isHindi ? 2.45 : 2.55) * speed).toFixed(2))
       : Number(((isHindi ? 2.75 : 2.45) * speed).toFixed(2));
 
   const targetLufs = meditation

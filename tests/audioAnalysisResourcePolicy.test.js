@@ -81,3 +81,36 @@ test('disabled Whisper produces monotonic estimated timing without failing align
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Kokoro native .words.json sidecar aligns Hindi subtitles accurately even when Whisper is disabled', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-kokoro-sidecar-'));
+  const audioPath = path.join(tmpDir, 'narration.wav');
+  const originalEnabled = process.env.WHISPER_ENABLED;
+  const wav = new wavefile.WaveFile();
+  wav.fromScratch(1, 24000, '16', new Int16Array(24000 * 6));
+  await fs.writeFile(audioPath, Buffer.from(wav.toBuffer()));
+  await fs.writeFile(`${audioPath}.words.json`, JSON.stringify([
+    { text: 'यह', start: 0.1, end: 0.4 },
+    { text: 'आत्म', start: 0.45, end: 0.8 },
+    { text: 'विनाश', start: 0.82, end: 1.3 },
+    { text: 'नहीं,', start: 1.35, end: 1.7 },
+    { text: '10', start: 1.8, end: 2.1 },
+    { text: 'प्रतिशत', start: 2.15, end: 2.7 },
+    { text: 'सच', start: 2.8, end: 3.2 },
+    { text: 'है।', start: 3.25, end: 3.7 },
+  ]));
+  process.env.WHISPER_ENABLED = 'false';
+  try {
+    const narration = await analyzeNarration(audioPath, 'यह आत्म-विनाश नहीं, 10% सच है।', 30, { language: 'hi' });
+    assert.equal(narration.source, 'kokoro-aligned');
+    assert.equal(narration.matchRate, 1);
+    assert.equal(narration.words[1].text, 'आत्म-विनाश');
+    assert.ok(narration.words[1].start >= 0.44 && narration.words[1].end <= 1.31);
+    assert.equal(narration.words[3].text, '10%');
+    assert.ok(narration.words[3].start >= 1.79 && narration.words[3].end <= 2.71);
+  } finally {
+    if (originalEnabled == null) delete process.env.WHISPER_ENABLED;
+    else process.env.WHISPER_ENABLED = originalEnabled;
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

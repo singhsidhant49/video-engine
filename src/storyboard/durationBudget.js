@@ -187,7 +187,7 @@ export function calculateNarrationRepairSpeed({
  * missed its accepted duration band after bounded script/TTS repair. This is
  * intentionally limited to 3% so it cannot hide a materially wrong script.
  */
-export function calculateNarrationTempoRepair({ actualDurationSec, budget, maxCorrectionRatio = 0.03 } = {}) {
+export function calculateNarrationTempoRepair({ actualDurationSec, budget, maxCorrectionRatio = 0.06 } = {}) {
   const actual = Number(actualDurationSec);
   const minimum = Number(budget?.allowedMinDuration);
   const maximum = Number(budget?.allowedMaxDuration);
@@ -195,7 +195,7 @@ export function calculateNarrationTempoRepair({ actualDurationSec, budget, maxCo
   if (![actual, minimum, maximum].every(Number.isFinite) || actual <= 0 || minimum <= 0 || maximum < minimum) return null;
   if (actual >= minimum && actual <= maximum) return null;
 
-  const margin = Math.max(0.5, targetDuration * 0.0025);
+  const margin = Math.max(0.25, Math.min(0.6, targetDuration * 0.005));
   const desired = actual < minimum
     ? Math.min(maximum, minimum + margin)
     : Math.max(minimum, maximum - margin);

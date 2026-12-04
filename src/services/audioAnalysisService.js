@@ -149,14 +149,23 @@ export function findSilenceCutPoint(samples, startOffset, sampleRate = 16000, ta
   return bestSample;
 }
 
+function resolveWhisperLanguageOption(language = 'en', model = WHISPER_MODEL) {
+  if (/\.en$/i.test(String(model || ''))) return {};
+  const clean = String(language || '').trim().toLowerCase().split(/[-_]/)[0];
+  const map = { hi: 'hindi', hindi: 'hindi', en: 'english', english: 'english' };
+  const resolved = map[clean];
+  return resolved ? { language: resolved, task: 'transcribe' } : { task: 'transcribe' };
+}
+
 /** Word-level transcript executed inside the isolated Whisper process. */
-async function transcribeWordsInProcess(audioPath) {
+async function transcribeWordsInProcess(audioPath, { language = 'en' } = {}) {
   const samples = await decodeTo16kMono(audioPath);
   const transcriber = await getWhisper();
   const sampleRate = 16000;
+  const whisperOpts = { return_timestamps: 'word', ...resolveWhisperLanguageOption(language) };
 
   if (samples.length <= sampleRate * 29) {
-    const result = await transcriber(samples, { return_timestamps: 'word' });
+    const result = await transcriber(samples, whisperOpts);
     return sanitizeTranscriptTimeline((result?.chunks || [])
       .map((c) => ({ text: String(c.text || '').trim(), start: c.timestamp?.[0], end: c.timestamp?.[1] }))
       .filter((w) => w.text && Number.isFinite(w.start))
@@ -176,7 +185,7 @@ async function transcribeWordsInProcess(audioPath) {
     const chunkOffsetSec = currentOffset / sampleRate;
 
     if (chunkSamples.length >= sampleRate * 0.25) {
-      const result = await transcriber(chunkSamples, { return_timestamps: 'word' });
+      const result = await transcriber(chunkSamples, whisperOpts);
 
       const chunkWords = (result?.chunks || [])
         .map((c) => ({
@@ -199,13 +208,15 @@ async function transcribeWordsInProcess(audioPath) {
 
 /** Run Whisper in a separate OS process. A timeout terminates the actual ONNX
  * computation instead of merely abandoning an in-process promise. */
-export async function transcribeWords(audioPath, { timeoutMs = 120_000, signal } = {}) {
-  if (process.env.WHISPER_CHILD_PROCESS === 'true') return transcribeWordsInProcess(audioPath);
+export async function transcribeWords(audioPath, { timeoutMs = 120_000, signal, language = 'en' } = {}) {
+  if (process.env.WHISPER_CHILD_PROCESS === 'true') {
+    return transcribeWordsInProcess(audioPath, { language: process.env.WHISPER_LANGUAGE || language });
+  }
   if (signal?.aborted) throw Object.assign(new Error('Whisper alignment cancelled'), { name: 'AbortError' });
 
   return new Promise((resolve, reject) => {
     const child = fork(WHISPER_WORKER_PATH, [audioPath], {
-      env: { ...process.env, WHISPER_CHILD_PROCESS: 'true' },
+      env: { ...process.env, WHISPER_CHILD_PROCESS: 'true', WHISPER_LANGUAGE: String(language || 'en') },
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
       execArgv: [],
       serialization: 'json',
@@ -267,9 +278,36 @@ export async function analyzeNarration(audioPath, scriptText, fps, { signal, lan
   let source = 'whisper';
   let transcript = [];
 
-  // Check alignment cache
-  const cached = audioHash ? await alignmentCache.get({ audioHash, script: scriptText, model: WHISPER_MODEL }) : { hit: false };
-  if (cached.hit && cached.data?.transcript) {
+  // 1. Prefer native word-level timestamps emitted directly by Kokoro (/dev/captioned_speech),
+  // which works across Hindi and arbitrary long-form durations without Whisper model limits.
+  let sidecarWords = null;
+  try {
+    const rawWordSidecar = await fs.readFile(`${audioPath}.words.json`, 'utf8');
+    const parsedWords = JSON.parse(rawWordSidecar);
+    if (Array.isArray(parsedWords) && parsedWords.length) sidecarWords = parsedWords;
+  } catch {}
+
+  if (sidecarWords) {
+    const sanitizedSidecar = sanitizeTranscriptTimeline(sidecarWords);
+    if (sanitizedSidecar.length >= Math.max(2, scriptWords.length * 0.25)) {
+      const aligned = alignScriptToTranscript(scriptWords, sanitizedSidecar, durationInSeconds);
+      const kokoroMatchRate = aligned.length ? aligned.filter((w) => w.matched).length / aligned.length : 0;
+      if (kokoroMatchRate >= 0.65) {
+        transcript = sanitizedSidecar;
+        words = aligned;
+        source = 'kokoro-aligned';
+        console.log(`🎯 Synced subtitles via ${transcript.length} native Kokoro word timestamps (${(kokoroMatchRate * 100).toFixed(0)}% match).`);
+      }
+    }
+  }
+
+  // 2. Check Whisper alignment cache / run Whisper if no Kokoro word alignment matched.
+  const cached = !words && audioHash
+    ? await alignmentCache.get({ audioHash, script: scriptText, model: WHISPER_MODEL })
+    : { hit: false };
+  if (words) {
+    // Already aligned via Kokoro word timestamps.
+  } else if (cached.hit && cached.data?.transcript) {
     transcript = sanitizeTranscriptTimeline(cached.data.transcript);
     words = alignScriptToTranscript(scriptWords, transcript, durationInSeconds);
     source = 'whisper-cache';
@@ -278,7 +316,7 @@ export async function analyzeNarration(audioPath, scriptText, fps, { signal, lan
     try {
       const policy = resolveWhisperPolicy(durationInSeconds, process.env, { language });
       if (!policy.useWhisper) throw new Error(`Whisper skipped: ${policy.reason}`);
-      transcript = sanitizeTranscriptTimeline(await transcribeWords(audioPath, { timeoutMs: policy.timeoutMs, signal }));
+      transcript = sanitizeTranscriptTimeline(await transcribeWords(audioPath, { timeoutMs: policy.timeoutMs, signal, language }));
       if (transcript.length < Math.max(3, scriptWords.length * 0.3)) throw new Error(`only ${transcript.length} transcript words`);
       words = alignScriptToTranscript(scriptWords, transcript, durationInSeconds);
       if (audioHash) {

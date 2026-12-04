@@ -561,7 +561,13 @@ export async function createFacelessVideo({
         await job.startStage('alignment');
         throwIfCancelled();
         onProgress({ step: 3, message: 'Aligning script to narration...' });
-        narration = await analyzeNarration(narrationFile, plan.script, fps, { signal, language: productionProfile.language });
+        const canonicalScript = !audioFile && Array.isArray(plan.scenes) && plan.scenes.length
+          ? plan.scenes.map((s) => s.narration?.trim()).filter(Boolean).join(' ') || plan.script
+          : plan.script;
+        if (canonicalScript && canonicalScript !== plan.script) {
+          plan.script = canonicalScript;
+        }
+        narration = await analyzeNarration(narrationFile, canonicalScript, fps, { signal, language: productionProfile.language });
         await save('words.json', {
           source: narration.source,
           matchRate: narration.matchRate,
@@ -702,6 +708,28 @@ export async function createFacelessVideo({
           words: narration.words,
           transcript: narration.transcript,
         });
+        // Keep sidecar word/segment timings scaled identically so Re-sync captions stays synced.
+        for (const [sidecarPath, kind] of [[`${narrationFile}.words.json`, 'words'], [`${narrationFile}.segments.json`, 'segments']]) {
+          try {
+            const parsed = JSON.parse(await fs.readFile(sidecarPath, 'utf8'));
+            if (Array.isArray(parsed)) {
+              const scaled = kind === 'words'
+                ? parsed.map((item) => ({
+                  ...item,
+                  start: Number((Number(item.start || 0) * timeScale).toFixed(4)),
+                  end: Number((Number(item.end || 0) * timeScale).toFixed(4)),
+                }))
+                : parsed.map((seg) => ({
+                  ...seg,
+                  startSec: Number((Number(seg.startSec || 0) * timeScale).toFixed(4)),
+                  endSec: Number((Number(seg.endSec || 0) * timeScale).toFixed(4)),
+                  speechStartSec: Number((Number(seg.speechStartSec ?? seg.startSec ?? 0) * timeScale).toFixed(4)),
+                  speechEndSec: Number((Number(seg.speechEndSec ?? seg.endSec ?? 0) * timeScale).toFixed(4)),
+                }));
+              await fs.writeFile(sidecarPath, JSON.stringify(scaled, null, 2));
+            }
+          } catch {}
+        }
         await save('narration-duration-repair.json', {
           ...tempoRepair,
           beforeDurationSec: beforeDuration,

@@ -378,6 +378,27 @@ function finishTruncatedSentence(words) {
   return '';
 }
 
+const HINDI_LEADIN_FILLER_RE = /^(?:लेकिन|पर|और|इसलिए|तो|दरअसल|असल\s+में|यानी)\s+(?:(?:सबसे\s+बड़ी\s+बात\s+यह\s+है\s+कि|सच\s+तो\s+यह\s+है\s+कि|अक्सर\s+लोग\s+सोचते\s+हैं\s+कि|ज्यादातर\s+लोग\s+मानते\s+हैं\s+कि|यह\s+बात\s+सच\s+है\s+कि)\s+)?/u;
+const HINDI_TRAILING_CLAUSE_RE = /,\s+(?:ताकि|जिससे|क्योंकि)[^।!?]+([।!?]["')\]]*)$/u;
+
+function trimSingleHindiSentenceSafely(text) {
+  let candidate = String(text || '').trim();
+  if (!/[\u0900-\u097F]/.test(candidate)) return '';
+  if (HINDI_LEADIN_FILLER_RE.test(candidate)) {
+    const stripped = candidate.replace(HINDI_LEADIN_FILLER_RE, '').trim();
+    if (stripped.split(/\s+/).filter(Boolean).length >= 6 && narrationCompletenessIssues([{ narration: stripped }]).length === 0) {
+      candidate = stripped;
+    }
+  }
+  if (HINDI_TRAILING_CLAUSE_RE.test(candidate)) {
+    const strippedClause = candidate.replace(HINDI_TRAILING_CLAUSE_RE, '$1').trim();
+    if (strippedClause.split(/\s+/).filter(Boolean).length >= 6 && narrationCompletenessIssues([{ narration: strippedClause }]).length === 0) {
+      candidate = strippedClause;
+    }
+  }
+  return candidate !== String(text || '').trim() ? candidate : '';
+}
+
 export function deterministicCompress(plan, targetWords) {
   let currentWords = (plan.scenes || []).map((s) => s.narration).join(' ').split(/\s+/).filter(Boolean).length;
   if (currentWords <= targetWords) return plan;
@@ -393,8 +414,11 @@ export function deterministicCompress(plan, targetWords) {
     if (words.length > 5) {
       const trimCount = Math.min(excess, Math.max(1, Math.floor(words.length * 0.45)));
       const keep = Math.max(5, words.length - trimCount);
-      scene.narration = finishTruncatedSentence(words.slice(0, keep)) || scene.narration;
-      currentWords = plan.scenes.map((s) => s.narration).join(' ').split(/\s+/).filter(Boolean).length;
+      const shortened = finishTruncatedSentence(words.slice(0, keep)) || trimSingleHindiSentenceSafely(scene.narration);
+      if (shortened) {
+        scene.narration = shortened;
+        currentWords = plan.scenes.map((s) => s.narration).join(' ').split(/\s+/).filter(Boolean).length;
+      }
     }
   }
 
@@ -406,8 +430,11 @@ export function deterministicCompress(plan, targetWords) {
       const excess = currentWords - targetWords;
       if (words.length > 4) {
         const keep = Math.max(4, words.length - excess);
-        scene.narration = finishTruncatedSentence(words.slice(0, keep)) || scene.narration;
-        currentWords = plan.scenes.map((s) => s.narration).join(' ').split(/\s+/).filter(Boolean).length;
+        const shortened = finishTruncatedSentence(words.slice(0, keep)) || trimSingleHindiSentenceSafely(scene.narration);
+        if (shortened) {
+          scene.narration = shortened;
+          currentWords = plan.scenes.map((s) => s.narration).join(' ').split(/\s+/).filter(Boolean).length;
+        }
       }
     }
   }
@@ -488,17 +515,49 @@ export async function compressPlanScript(plan, targetWords, maxWords = Math.roun
 
       for (let i = 0; i < plan.scenes.length; i++) {
         const match = compressedById.get(editableSceneId(plan.scenes[i], i));
-        plan.scenes[i].narration = candidateNarrations[i];
-        if (match.emphasis && match.narration.includes(match.emphasis)) {
+        plan.scenes[i].narration = isHindi ? simplifyComplexHindiProse(candidateNarrations[i]) : candidateNarrations[i];
+        if (match.emphasis && plan.scenes[i].narration.includes(match.emphasis)) {
           plan.scenes[i].emphasis = match.emphasis;
         } else {
-          const words = match.narration.split(/\s+/).filter((w) => w.length > 4);
+          const words = plan.scenes[i].narration.split(/\s+/).filter((w) => w.length > 4);
           plan.scenes[i].emphasis = words[0] || plan.scenes[i].emphasis;
         }
       }
+      const simplifiedWordCount = plan.scenes.map((s) => s.narration).join(' ').split(/\s+/).filter(Boolean).length;
       plan.script = plan.scenes.map((s) => s.narration).join(' ');
-      if (wordsCount > maxWords) {
-        console.log(`   ✂️ LLM compression returned ${wordsCount} words (exceeds max ${maxWords}). Trimming deterministically to ${targetWords}...`);
+      if (simplifiedWordCount > maxWords) {
+        try {
+          const strictSceneList = plan.scenes.map((s, index) => ({
+            id: editableSceneId(s, index),
+            purpose: s.purpose,
+            words: s.narration.split(/\s+/).filter(Boolean).length,
+            narration: s.narration,
+          }));
+          const strictCompressed = await callJson(llm, [
+            {
+              role: 'system',
+              content: `You are a strict script editor. Compress every bloated scene so the total word count is strictly <= ${maxWords}.${isHindi ? ' Preserve natural Devanagari Hindi and complete grammatical sentences.' : ''} Reply with JSON only.`,
+            },
+            {
+              role: 'user',
+              content: `Previous edit had ${simplifiedWordCount} words, which STILL exceeds max ${maxWords}. Cut at least ${simplifiedWordCount - targetWords} words across these scenes while keeping each scene a complete sentence:\n${JSON.stringify(strictSceneList, null, 2)}\nReturn {"scenes": [{"id": string, "narration": string, "emphasis": string}]}.`,
+            },
+          ]);
+          if (Array.isArray(strictCompressed?.scenes)) {
+            const strictValidated = validateCompressionCandidate(plan, strictCompressed, targetWords, maxWords);
+            if (strictValidated.wordCount < simplifiedWordCount) {
+              for (let i = 0; i < plan.scenes.length; i++) {
+                plan.scenes[i].narration = isHindi
+                  ? simplifyComplexHindiProse(strictValidated.narrations[i])
+                  : strictValidated.narrations[i];
+              }
+              plan.script = plan.scenes.map((s) => s.narration).join(' ');
+              if (strictValidated.wordCount <= maxWords) return plan;
+            }
+          }
+        } catch {}
+        const postRetryCount = plan.scenes.map((s) => s.narration).join(' ').split(/\s+/).filter(Boolean).length;
+        console.log(`   ✂️ LLM compression returned ${postRetryCount} words (exceeds max ${maxWords}). Trimming deterministically to ${targetWords}...`);
         return deterministicCompress(plan, targetWords);
       }
       return plan;
@@ -515,6 +574,8 @@ export async function compressPlanScript(plan, targetWords, maxWords = Math.roun
  * ceiling; in that case we give the editor another constrained attempt and
  * then fail early instead of synthesizing audio that cannot meet duration. */
 export async function enforceMaximumNarrationWords(plan, budget, llm = llmConfig(), maxPasses = 2, { language } = {}) {
+  const isHindi = String(language || plan?.language || '').toLowerCase().startsWith('hi')
+    || (plan.scenes || []).some((s) => /[\u0900-\u097F]/.test(String(s?.narration || '')));
   const countWords = () => (plan.scenes || []).map((scene) => scene.narration).join(' ').split(/\s+/).filter(Boolean).length;
   let words = countWords();
   let passes = 0;
@@ -525,7 +586,9 @@ export async function enforceMaximumNarrationWords(plan, budget, llm = llmConfig
     passes++;
   }
   if (words > budget.maxWords) {
-    const allowableAbsorption = Math.max(10, Math.round(budget.maxWords * 0.15));
+    const allowableAbsorption = isHindi
+      ? Math.max(6, Math.round(budget.maxWords * 0.08))
+      : Math.max(10, Math.round(budget.maxWords * 0.15));
     if (words <= budget.maxWords + allowableAbsorption) {
       console.log(`   ⚠️ Script is ${words} words (target ${budget.targetWords}, max ${budget.maxWords}). Within TTS dynamic speed range (+${allowableAbsorption} words); proceeding.`);
     } else {

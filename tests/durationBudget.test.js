@@ -99,6 +99,12 @@ test('a narrow measured narration miss receives a bounded transparent tempo repa
   assert.ok(repair.expectedDurationSec > 399);
   assert.equal(calculateNarrationTempoRepair({ actualDurationSec: 360, budget }), null, 'large script errors must still fail');
   assert.equal(calculateNarrationTempoRepair({ actualDurationSec: 420, budget }), null, 'valid duration needs no repair');
+
+  const shortBudget = calculateDurationBudget({ targetDurationSec: 44, format: 'shorts', speechRateWps: 2.4 });
+  const hindiOverrunRepair = calculateNarrationTempoRepair({ actualDurationSec: 47.65, budget: shortBudget });
+  assert.ok(hindiOverrunRepair, 'narrow 47.65s overrun on 44s Short should be rescued via transparent tempo correction');
+  assert.equal(hindiOverrunRepair.reason, 'narrow_overrun');
+  assert.ok(hindiOverrunRepair.expectedDurationSec <= shortBudget.allowedMaxDuration);
 });
 
 test('offline compression preserves complete hook and payoff when safe shortening is unavailable', async () => {

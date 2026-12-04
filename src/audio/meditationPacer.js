@@ -3,7 +3,7 @@ import path from 'node:path';
 import wavefile from 'wavefile';
 import { config } from '../config/index.js';
 import { ttsCache } from '../core/cache/cacheManager.js';
-import { appendWavSilence, formatKokoroSpeechInput, normalizeTextForTts, requestKokoroSpeech } from '../services/ttsService.js';
+import { appendWavSilence, formatKokoroSpeechInput, normalizeTextForTts, requestKokoroCaptionedOrSpeech } from '../services/ttsService.js';
 
 const { WaveFile } = wavefile;
 
@@ -156,7 +156,7 @@ export function segmentMeditationText(text = '', subprofile = 'guided') {
 }
 
 /**
- * Fetch raw TTS audio WAV buffer for a single phrase from Kokoro TTS.
+ * Fetch raw TTS audio WAV buffer + optional word timestamps for a single phrase from Kokoro TTS.
  */
 async function fetchKokoroWav(text, { voice, speed, language = 'en', signal }) {
   const resolvedLang = /[\u0900-\u097F]/.test(String(text || '')) ? 'hi' : language;
@@ -165,25 +165,37 @@ async function fetchKokoroWav(text, { voice, speed, language = 'en', signal }) {
   // Check TTS Cache first
   const cached = await ttsCache.get({ text: spokenText, voice, speed });
   if (cached.hit && cached.wavPath) {
-    return await fs.readFile(cached.wavPath);
+    let cachedWords = [];
+    let hasWordSidecar = false;
+    try {
+      const parsed = JSON.parse(await fs.readFile(`${cached.wavPath}.words.json`, 'utf8'));
+      if (Array.isArray(parsed) && parsed.length) {
+        cachedWords = parsed;
+        hasWordSidecar = true;
+      }
+    } catch {}
+    if (hasWordSidecar) {
+      return { buffer: await fs.readFile(cached.wavPath), wordTimestamps: cachedWords };
+    }
   }
 
-  const response = await requestKokoroSpeech({
+  const { rawBuffer, wordTimestamps } = await requestKokoroCaptionedOrSpeech({
     url: config.kokoro.url,
     signal,
     timeoutMs: 180_000,
     payload: {
-        model: 'kokoro',
-        input: kokoroInput,
-        voice,
-        response_format: 'wav',
-        speed,
+      model: 'kokoro',
+      input: kokoroInput,
+      voice,
+      response_format: 'wav',
+      speed,
     },
   });
-  const arrayBuffer = await response.arrayBuffer();
-  const rawBuffer = Buffer.from(arrayBuffer);
-  await ttsCache.set({ text: spokenText, voice, speed }, rawBuffer);
-  return rawBuffer;
+  const cachedWavPath = await ttsCache.set({ text: spokenText, voice, speed }, rawBuffer);
+  if (cachedWavPath && wordTimestamps.length > 0) {
+    await fs.writeFile(`${cachedWavPath}.words.json`, JSON.stringify(wordTimestamps, null, 2)).catch(() => {});
+  }
+  return { buffer: rawBuffer, wordTimestamps };
 }
 
 /**
@@ -258,7 +270,7 @@ export async function generateMeditationSpeech({
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const phraseWavBuf = await fetchKokoroWav(item.text, { voice, speed, language, signal });
+    const { buffer: phraseWavBuf, wordTimestamps } = await fetchKokoroWav(item.text, { voice, speed, language, signal });
 
     const wf = new WaveFile(phraseWavBuf);
     wf.toBitDepth('32f');
@@ -270,6 +282,7 @@ export async function generateMeditationSpeech({
       type: 'speech',
       samples: speechSamples,
       text: item.text,
+      wordTimestamps,
       basePauseMs: item.pauseAfterMs || 1500,
       pauseType: item.pauseType,
     });
@@ -321,9 +334,31 @@ export async function generateMeditationSpeech({
   const totalCombinedSamples = totalSpeechSamples + totalSilenceSamples;
   const joinedSamples = new Float32Array(totalCombinedSamples);
   let offset = 0;
+  const timingSegments = [];
+  const timingWords = [];
 
   for (const track of assembledTracks) {
     joinedSamples.set(track.samples, offset);
+    if (track.type === 'speech') {
+      const segStartSec = offset / sampleRate;
+      const segDurSec = track.samples.length / sampleRate;
+      timingSegments.push({
+        text: track.text,
+        startSec: Number(segStartSec.toFixed(4)),
+        endSec: Number((segStartSec + segDurSec).toFixed(4)),
+        speechStartSec: Number(segStartSec.toFixed(4)),
+        speechEndSec: Number((segStartSec + segDurSec).toFixed(4)),
+      });
+      for (const w of track.wordTimestamps || []) {
+        const localStart = Math.max(0, Math.min(segDurSec - 0.01, Number(w.start)));
+        const localEnd = Math.max(localStart + 0.01, Math.min(segDurSec, Number(w.end)));
+        timingWords.push({
+          text: w.text,
+          start: Number((segStartSec + localStart).toFixed(4)),
+          end: Number((segStartSec + localEnd).toFixed(4)),
+        });
+      }
+    }
     offset += track.samples.length;
   }
 
@@ -334,6 +369,12 @@ export async function generateMeditationSpeech({
 
   await fs.writeFile(wavFile, masterBuffer);
   await fs.writeFile(outputFile, masterBuffer);
+  if (timingWords.length > 0) {
+    await fs.writeFile(`${wavFile}.words.json`, JSON.stringify(timingWords, null, 2));
+  }
+  if (timingSegments.length > 0) {
+    await fs.writeFile(`${wavFile}.segments.json`, JSON.stringify(timingSegments, null, 2));
+  }
 
   const durationSec = Number((masterBuffer.length / (sampleRate * 2)).toFixed(2));
   const totalSilenceSec = Number((totalSilenceSamples / sampleRate).toFixed(2));
