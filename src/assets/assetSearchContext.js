@@ -198,23 +198,29 @@ function queryLadder(request, context) {
     .filter((term) => !/^(?:18|19|20)\d{2}$/.test(term) && !MODIFIERS.has(term))
     .join(' ');
   const entity = context.primaryEntity || '';
+  const searchExperiments = unique(request.visibleNeed?.searchExperiments || [])
+    .filter((q) => q.toLowerCase() !== String(request.concept || '').toLowerCase());
+
   const specificVariant = unique([
     ...exact.slice(1),
     entity && subject ? `${entity} ${subject}` : '',
     entity && context.modifiers.length ? `${entity} ${context.modifiers.join(' ')} ${subject}` : '',
     ...context.aliases.map((alias) => entity && !alias.toLowerCase().includes(entity.toLowerCase()) ? `${entity} ${alias}` : alias),
+    ...(context.requestClass === 'CONCEPT' || context.requestClass === 'ACTION' ? searchExperiments : []),
   ]).slice(0, 8);
 
   const entitySubject = unique([
     entity && subject ? `${entity} ${subject}` : '',
     ...(request.stagedQueries?.fallback || []),
+    ...searchExperiments,
   ]).slice(0, 8);
 
   const conceptual = unique([
     discriminativeSubject,
     subject,
     context.modifiers.length && subject ? `${context.modifiers.join(' ')} ${subject}` : '',
-  ]).slice(0, 5);
+    ...searchExperiments,
+  ]).slice(0, 6);
 
   return [
     { id: 'EXACT', queries: exact },

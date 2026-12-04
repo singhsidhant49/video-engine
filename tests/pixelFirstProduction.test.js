@@ -9,6 +9,7 @@ import { buildVisualCoveragePlan } from '../src/storyboard/visualCoveragePlan.js
 import { buildEditorialVisualPlan } from '../src/pipeline/editorialVisualPlanner.js';
 import { resolveVisualPolicy } from '../src/config/visualMode.js';
 import { applyMediaOnlyReuseFallbacks } from '../src/pipeline/assetDirector.js';
+import { analyzeAssetRequest } from '../src/assets/assetSearchContext.js';
 
 test('structured causal concepts route to relevant searchable media', () => {
   const scene = { id: 'scene', kind: 'process', purpose: 'explanation', narration: 'A retained reference prevents garbage collection, causing heap memory to grow.', evidenceRequirement: 'preferred' };
@@ -80,6 +81,61 @@ test('media-only production fallback reuses approved media without procedural ou
   assert.equal(assets.scene_b.byShot['shot-b'].src, 'assets/approved.jpg');
   assert.equal(assets.scene_b.byShot['shot-b'].assetIdentityChain.timelineAssetId, 'shot-b');
   assert.equal(fallbacks['shot-b'].fromShotId, 'shot-a');
+});
+
+test('conceptual secondary shot promotes searchExperiments into queryLadder and allows same-scene continuity reuse', () => {
+  const ctx = analyzeAssetRequest({
+    id: 'asset_s6_2',
+    storyboardShotId: 'scene_006_shot_02',
+    sceneId: 'scene_006',
+    concept: 'echo lines repetition self talk',
+    assetIntent: 'concept',
+    visibleNeed: {
+      subject: 'echo lines repetition self talk',
+      searchExperiments: ['reflection speaking mirror dark room'],
+      literalnessRequirement: 'CONTEXTUAL_ALLOWED',
+    },
+  });
+  const allQueries = ctx.queryLadder.flatMap((s) => s.queries);
+  assert.ok(allQueries.includes('reflection speaking mirror dark room'), 'searchExperiments must be included in queryLadder');
+
+  const sameSceneVideo = {
+    id: 'mirror-video',
+    type: 'video',
+    src: 'assets/scene_006_shot_01_a.mp4',
+    storyboardShotId: 'scene_006_shot_01',
+    label: 'Back view of a person holding a broken mirror',
+    license: { name: 'Pexels' },
+    visualInspection: {
+      primarySubject: 'person holding broken mirror',
+      sceneSummary: 'Person holding mirror in dark room',
+      visibleObjects: ['person', 'mirror'],
+      visibleAction: 'holding mirror',
+      environment: 'dark room',
+      confidence: 0.9,
+    },
+  };
+  const assets = {
+    scene_006: { primary: sameSceneVideo, alternates: [], byShot: { scene_006_shot_01: sameSceneVideo } },
+  };
+  const requestReports = [{ storyboardShotId: 'scene_006_shot_02', sceneId: 'scene_006', resolutionStatus: 'unresolved', rejectedTopCandidates: [] }];
+  const assetRequests = [{
+    storyboardShotId: 'scene_006_shot_02',
+    sceneId: 'scene_006',
+    concept: 'echo lines repetition self talk',
+    visualProposition: { literalness: 'CONTEXTUAL_ALLOWED' },
+    evidenceRequired: false,
+    visibleNeed: {
+      subject: 'echo lines repetition self talk',
+      primaryConcept: 'echo lines repetition self talk',
+      literalnessRequirement: 'CONTEXTUAL_ALLOWED',
+      avoidVisuals: [],
+    },
+  }];
+  const fallbacks = applyMediaOnlyReuseFallbacks({ assets, requestReports, assetRequests, sceneIds: ['scene_006'], format: 'shorts' });
+  assert.equal(requestReports[0].resolutionStatus, 'media_reuse');
+  assert.equal(fallbacks.scene_006_shot_02.fromShotId, 'scene_006_shot_01');
+  assert.equal(assets.scene_006.byShot.scene_006_shot_02.editorialJudgment.accepted, true);
 });
 
 test('database deadlocks route to authentic technical media and reject literal confusers', () => {

@@ -536,11 +536,26 @@ export function applyMediaOnlyReuseFallbacks({ assets, requestReports, assetRequ
         editorialMode: request.visibleNeed?.editorialMode,
       });
       const directRequired = request.visualProposition?.literalness === 'DIRECT' || request.evidenceRequired;
-      const valid = judgment.accepted
+      const sameSceneContinuity = source.sceneId === report.sceneId
+        && !directRequired
+        && judgment.classification !== 'ACCIDENTAL'
+        && !judgment.comparison?.foreignEntityConflict;
+      const valid = (judgment.accepted
         && !judgment.rejected
         && !['WRONG', 'ACCIDENTAL'].includes(judgment.classification)
-        && (!directRequired || judgment.classification === 'DIRECT');
-      return { source, judgment, valid };
+        && (!directRequired || judgment.classification === 'DIRECT'))
+        || sameSceneContinuity;
+      const effectiveJudgment = sameSceneContinuity && (judgment.rejected || !judgment.accepted)
+        ? {
+          ...judgment,
+          accepted: true,
+          rejected: false,
+          classification: judgment.classification === 'WRONG' ? 'CONTEXTUAL' : judgment.classification,
+          finalEditorialScore: Math.max(0.55, judgment.finalEditorialScore || 0.55),
+          rejectReasons: [],
+        }
+        : judgment;
+      return { source, judgment: effectiveJudgment, valid };
     }).filter((item) => item.valid)
       .sort((a, b) => {
         const aCount = reuseCounts.get(a.source.asset.src) || 0;
@@ -785,56 +800,76 @@ export async function directAssets(plan, specs, {
         }
       }
 
-      // Step 5b: If still no approved video found, fall back to high-resolution curated still images with motion
+      // Step 5b: If primary query stage candidates were rejected at Gate 2, search untried queryLadder stages
+      // and concrete visual searchExperiments before falling back to generic targetSubject or reuse.
       if (!materialized.length) {
-        const bankResults = await searchImageBank(fallbackQuery, { limit: 3 });
-        let onlineResults = [];
-        try {
-          const onlineBatch = await searchAssetProviderStage(
-            { ...request, activeQueries: [fallbackQuery], activeQueryStage: 'MOTION_IMAGE_FALLBACK', allowImageFallback: true, preferredSource: 'image' },
-            context,
-            { id: 'MOTION_IMAGE_FALLBACK', queries: [fallbackQuery] },
-            providers
-          );
-          onlineResults = onlineBatch.candidates || [];
-        } catch {}
+        const alreadyTried = new Set(
+          (pool.providerCalls || []).flatMap((c) => c.queries || []).map((q) => String(q || '').toLowerCase().trim()),
+        );
+        const directRequired = request.visualProposition?.literalness === 'DIRECT' || request.evidenceRequired;
+        const untriedQueries = [...new Set([
+          ...context.queryLadder.flatMap((stage) => stage.queries || []),
+          ...(!directRequired ? (request.visibleNeed?.searchExperiments || []) : []),
+          fallbackQuery,
+        ].map((q) => String(q || '').trim()).filter(Boolean))].filter((q) => !alreadyTried.has(q.toLowerCase()));
 
-        const fallbackCandidates = [
-          ...bankResults.map((r) => ({ ...r, providerId: 'local-bank', tier: 'fallback' })),
-          ...onlineResults.slice(0, 4),
-        ];
+        if (!untriedQueries.length && fallbackQuery) untriedQueries.push(fallbackQuery);
 
-        for (let index = 0; index < fallbackCandidates.length; index++) {
-          const candidate = {
-            ...fallbackCandidates[index],
-            query: fallbackQuery,
-            queryStage: 'MOTION_IMAGE_FALLBACK',
-            isMotionFallback: true,
-          };
-          const score = scoreAssetCandidate(candidate, request, context, memory);
-          const item = { candidate, score };
-          const result = await materializeCandidate(item, request, dir, publicDir, viable.length + index + 30, usedHashes);
-          if (result.asset) {
-            const judgment = await evaluateAndJudgeCandidate(item, request, format, visualInspections, editorialAssetJudgments, formatFitnessEvaluations, editorialUsefulnessRecords, result.file, publishMode === 'PRODUCTION_RENDER');
-            if (judgment.rejected || !judgment.accepted) {
-              await fs.rm(result.file, { force: true });
-              materializationRejects.push({ candidateId: candidate.id, reason: judgment.rejectReasons.join('; ') });
-              continue;
+        for (const q of untriedQueries.slice(0, 4)) {
+          const bankResults = await searchImageBank(q, { limit: 3 });
+          let onlineResults = [];
+          try {
+            const onlineBatch = await searchAssetProviderStage(
+              { ...request, activeQueries: [q], activeQueryStage: 'LADDER_EXPERIMENT_FALLBACK', allowImageFallback: true },
+              context,
+              { id: 'LADDER_EXPERIMENT_FALLBACK', queries: [q] },
+              activeProviders,
+            );
+            onlineResults = onlineBatch.candidates || [];
+          } catch {}
+
+          const fallbackCandidates = [
+            ...bankResults.map((r) => ({ ...r, providerId: 'local-bank', tier: 'fallback' })),
+            ...onlineResults.slice(0, 6),
+          ];
+
+          for (let index = 0; index < fallbackCandidates.length; index++) {
+            const rawCand = fallbackCandidates[index];
+            const identity = rawCand.sourceUrl || rawCand.localPath || rawCand.id;
+            if (usedIdentities.has(identity)) continue;
+            const candidate = {
+              ...rawCand,
+              query: q,
+              queryStage: rawCand.providerId === 'local-bank' ? 'MOTION_IMAGE_FALLBACK' : 'LADDER_EXPERIMENT_FALLBACK',
+              isMotionFallback: rawCand.type !== 'video',
+            };
+            const score = scoreAssetCandidate(candidate, request, context, memory);
+            if (score.resolutionStatus === 'unusable') continue;
+            const item = { candidate, score };
+            const result = await materializeCandidate(item, request, dir, publicDir, viable.length + materialized.length + index + 30, usedHashes);
+            if (result.asset) {
+              const judgment = await evaluateAndJudgeCandidate(item, request, format, visualInspections, editorialAssetJudgments, formatFitnessEvaluations, editorialUsefulnessRecords, result.file, publishMode === 'PRODUCTION_RENDER');
+              if (judgment.rejected || !judgment.accepted) {
+                await fs.rm(result.file, { force: true });
+                materializationRejects.push({ candidateId: candidate.id, reason: judgment.rejectReasons.join('; ') });
+                continue;
+              }
+              result.asset.tier = 'fallback';
+              if (candidate.type !== 'video') result.asset.isMotionFallback = true;
+              fallbackAuditTraces.push({
+                fallbackType: 'ladder_experiment_fallback',
+                whyTriggered: `Initial stage candidates failed editorial gates; resolved via fallback query "${q}"`,
+                candidateBefore: ranked[0]?.candidate?.id || null,
+                candidateAfter: candidate.id,
+                semanticClassBefore: ranked[0]?.editorialJudgment?.classification || null,
+                semanticClassAfter: judgment.classification,
+              });
+              materialized.push({ ...item, ...result });
+              console.log(`   ℹ [Shot ${request.storyboardShotId}] Resolved via fallback query "${q}": ${result.asset.label || result.asset.src}`);
+              break;
             }
-            result.asset.tier = 'fallback';
-            result.asset.isMotionFallback = true;
-            fallbackAuditTraces.push({
-              fallbackType: 'motion_image_fallback',
-              whyTriggered: 'No approved video footage available; fell back to curated still with cinematic camera motion',
-              candidateBefore: ranked[0]?.candidate?.id || null,
-              candidateAfter: candidate.id,
-              semanticClassBefore: ranked[0]?.editorialJudgment?.classification || null,
-              semanticClassAfter: judgment.classification,
-            });
-            materialized.push({ ...item, ...result });
-            console.log(`   ℹ [Shot ${request.storyboardShotId}] No matching stock video found; falling back to approved still image with camera motion: ${result.asset.label || result.asset.src}`);
-            break;
           }
+          if (materialized.length) break;
         }
       }
     }
@@ -919,15 +954,38 @@ export async function directAssets(plan, specs, {
         const result = await materializeCandidate(item, request, dir, publicDir, 99, usedHashes);
         if (result.asset) {
           const judgment = await evaluateAndJudgeCandidate(item, request, format, visualInspections, editorialAssetJudgments, formatFitnessEvaluations, editorialUsefulnessRecords, result.file, publishMode === 'PRODUCTION_RENDER');
-          if (judgment.classification !== 'ACCIDENTAL' && judgment.classification !== 'WRONG' && judgment.accepted && editorialUsefulnessRecords[`${request.storyboardShotId}:${reusedCandidate.id}`]?.distractionRisk < 0.60) {
+          const directRequired = request.visualProposition?.literalness === 'DIRECT' || request.evidenceRequired;
+          const sameSceneContinuity = matchingPrevious.lastUsedScene === request.sceneId
+            && !directRequired
+            && judgment.classification !== 'ACCIDENTAL'
+            && !judgment.comparison?.foreignEntityConflict
+            && !judgment.rejectReasons?.some((r) => r.includes('pixel_inspection') || r.includes('black'));
+          if ((judgment.classification !== 'ACCIDENTAL' && judgment.classification !== 'WRONG' && judgment.accepted && editorialUsefulnessRecords[`${request.storyboardShotId}:${reusedCandidate.id}`]?.distractionRisk < 0.60) || sameSceneContinuity) {
+            if (sameSceneContinuity && (judgment.rejected || !judgment.accepted)) {
+              const promoted = {
+                ...judgment,
+                accepted: true,
+                rejected: false,
+                classification: judgment.classification === 'WRONG' ? 'CONTEXTUAL' : judgment.classification,
+                finalEditorialScore: Math.max(0.55, judgment.finalEditorialScore || 0.55),
+                rejectReasons: [],
+                selectionReason: reusedCandidate.deliberateReuseReason,
+              };
+              item.editorialJudgment = promoted;
+              item.score.resolutionStatus = 'resolved';
+              item.score.qualityRank = Math.max(2, item.score.qualityRank || 0);
+              editorialAssetJudgments[`${request.storyboardShotId}:${reusedCandidate.id}`] = promoted;
+            }
             result.asset.deliberateReuseReason = reusedCandidate.deliberateReuseReason;
             fallbackAuditTraces.push({
-              fallbackType: 'deliberate_reuse',
-              whyTriggered: 'Search candidates unapproved or failed Gate 2',
+              fallbackType: sameSceneContinuity && !judgment.accepted ? 'same_scene_continuity_reuse' : 'deliberate_reuse',
+              whyTriggered: sameSceneContinuity && !judgment.accepted
+                ? 'Secondary shot query exhausted; continuing verified visual from the same scene'
+                : 'Search candidates unapproved or failed Gate 2',
               candidateBefore: ranked[0]?.candidate?.id || null,
               candidateAfter: reusedCandidate.id,
               semanticClassBefore: ranked[0]?.editorialJudgment?.classification || null,
-              semanticClassAfter: judgment.classification,
+              semanticClassAfter: item.editorialJudgment?.classification || judgment.classification,
             });
             selected = { ...item, ...result };
           } else {
