@@ -215,7 +215,7 @@ app.get('/api/renders', process.env.NODE_ENV === 'production' ? apiAuth : (req, 
 });
 
 // Public Google OAuth verification pages (no authentication required).
-app.get(['/home', '/dashboard/home.html'], (req, res) => {
+app.get(['/', '/home', '/dashboard/home.html'], (req, res) => {
   res.sendFile(path.join(config.publicDir, 'dashboard', 'home.html'));
 });
 app.get(['/privacy', '/privacy-policy', '/dashboard/privacy.html'], (req, res) => {
@@ -227,7 +227,7 @@ app.get(['/terms', '/terms-of-service', '/dashboard/terms.html'], (req, res) => 
 
 // Serve the route-based Studio dashboard. Keeping these as real URLs makes
 // navigation, refreshes and browser history work without a client router.
-const studioPages = ['/', '/dashboard', '/dashboard/overview', '/dashboard/calendar', '/dashboard/production', '/dashboard/channels', '/dashboard/ideas', '/dashboard/alerts', '/dashboard/analytics', '/dashboard/settings'];
+const studioPages = ['/signin', '/login', '/dashboard', '/dashboard/overview', '/dashboard/calendar', '/dashboard/production', '/dashboard/channels', '/dashboard/ideas', '/dashboard/alerts', '/dashboard/analytics', '/dashboard/settings'];
 app.get(studioPages, (req, res) => {
   res.sendFile(path.join(config.publicDir, 'dashboard', 'studio.html'));
 });
