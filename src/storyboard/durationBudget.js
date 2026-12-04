@@ -253,7 +253,7 @@ export function calculateOverlongNarrationRepairSpeed({
   currentSpeed,
   actualDurationSec,
   budget,
-  maximumSpeed = 1.15,
+  maximumSpeed = 1.08,
 } = {}) {
   const speed = Number(currentSpeed);
   const actual = Number(actualDurationSec);

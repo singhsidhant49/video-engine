@@ -161,8 +161,14 @@ export class YouTubePublisherService {
       });
       let reach = [];
       try {
+        // YouTube Analytics API supports videoThumbnailImpressions on dimension=video (not combined with creatorContentType).
         reach = await this.#analyticsReport(accessToken, {
-          ...common, metrics: 'videoThumbnailImpressions,videoThumbnailImpressionsClickRate',
+          ids: 'channel==MINE',
+          startDate: common.startDate,
+          endDate: common.endDate,
+          dimensions: 'video',
+          sort: '-videoThumbnailImpressions',
+          metrics: 'videoThumbnailImpressions,videoThumbnailImpressionsClickRate',
         });
       } catch (error) {
         console.warn(`YouTube reach metrics unavailable for ${channelId}: ${error.message}`);
@@ -186,6 +192,11 @@ export class YouTubePublisherService {
         if (!videoId) continue;
         const info = metadata.get(videoId); const idea = ideasByVideo.get(videoId) || null; const reachRow = reachByVideo.get(videoId) || {};
         const durationSeconds = youtubeDurationSeconds(info?.contentDetails?.duration) || idea?.durationSeconds || null;
+        const rawCtr = reachRow.videoThumbnailImpressionsClickRate == null ? null : Number(reachRow.videoThumbnailImpressionsClickRate);
+        // YouTube Analytics API returns videoThumbnailImpressionsClickRate as a 0..1 ratio; schema & growth service use 0..100%.
+        const clickThroughRate = rawCtr == null || Number.isNaN(rawCtr)
+          ? null
+          : Number(Math.min(100, Math.max(0, rawCtr <= 1 ? rawCtr * 100 : rawCtr)).toFixed(2));
         const snapshot = {
           channelId, ideaId: idea?.id || null, videoId,
           title: String(info?.snippet?.title || idea?.title || videoId).slice(0, 200),
@@ -197,13 +208,17 @@ export class YouTubePublisherService {
           publishedAt: info?.snippet?.publishedAt || null,
           impressions: reachRow.videoThumbnailImpressions == null ? null : Math.max(0, Math.round(Number(reachRow.videoThumbnailImpressions))),
           views: Math.max(0, Math.round(Number(row.views || 0))),
-          clickThroughRate: reachRow.videoThumbnailImpressionsClickRate == null ? null : Number(reachRow.videoThumbnailImpressionsClickRate),
+          clickThroughRate,
           averageViewDurationSeconds: row.averageViewDuration == null ? null : Number(row.averageViewDuration),
           averageViewPercentage: row.averageViewPercentage == null ? null : Number(row.averageViewPercentage),
           retention30sPercentage: null,
           subscribersGained: Math.round(Number(row.subscribersGained || 0)),
           watchTimeHours: row.estimatedMinutesWatched == null ? null : Number((Number(row.estimatedMinutesWatched) / 60).toFixed(3)),
-          revenue: null, rpm: null, trafficSources: {}, source: 'api',
+          revenue: null, rpm: null, trafficSources: {},
+          titleAngle: idea?.packagingExperiment?.titleAngle || null,
+          hookVariant: idea?.packagingExperiment?.hookVariant || null,
+          thumbnailVariant: idea?.packagingExperiment?.thumbnailVariant || null,
+          source: 'api',
         };
         const identity = JSON.stringify([
           channelId, videoId, snapshot.impressions, snapshot.views, snapshot.clickThroughRate,
@@ -225,12 +240,30 @@ export class YouTubePublisherService {
     }
   }
 
-  async publishIdea(ownerId, channelId, ideaId) {
+  async publishIdea(ownerId, channelId, ideaId, options = {}) {
+    const repost = Boolean(options?.repost);
+    let requestedPublishAt;
+    if (options?.publishAt !== undefined) {
+      if (options.publishAt === null || options.publishAt === '') {
+        requestedPublishAt = null;
+      } else {
+        const parsed = new Date(options.publishAt);
+        if (Number.isNaN(parsed.getTime())) throw serviceError(400, 'INVALID_PUBLISH_AT', 'Invalid publishAt timestamp');
+        requestedPublishAt = parsed.toISOString();
+      }
+    }
     const [channel, idea] = await Promise.all([this.store.getChannel(ownerId, channelId), this.store.getIdea(ownerId, ideaId)]);
     if (!channel || !idea || idea.channelId !== channelId) throw serviceError(404, 'IDEA_NOT_FOUND', 'Idea not found');
-    if (!['ready', 'publish_failed'].includes(idea.status) || !idea.videoId) throw serviceError(409, 'VIDEO_NOT_READY', 'The generated video must be ready before publishing');
-    if (idea.youtubeVideoId) return { youtubeVideoId: idea.youtubeVideoId, reused: true };
-    const publishing = { ...idea, status: 'publishing', error: null, updatedAt: new Date().toISOString() };
+    if (idea.youtubeVideoId && !repost) return { youtubeVideoId: idea.youtubeVideoId, url: `https://www.youtube.com/watch?v=${idea.youtubeVideoId}`, reused: true };
+    const allowedStatuses = repost ? ['ready', 'publish_failed', 'published'] : ['ready', 'publish_failed'];
+    if (!allowedStatuses.includes(idea.status) || !idea.videoId) throw serviceError(409, 'VIDEO_NOT_READY', 'The generated video must be ready before publishing');
+    const publishing = {
+      ...idea,
+      ...(requestedPublishAt !== undefined ? { publishAt: requestedPublishAt } : {}),
+      status: 'publishing',
+      error: null,
+      updatedAt: new Date().toISOString(),
+    };
     await this.store.putIdea(ownerId, publishing);
     try {
       const accessToken = await this.#accessToken(ownerId, channel);
@@ -239,18 +272,36 @@ export class YouTubePublisherService {
       const videoPackage = typeof this.videoService.packaging === 'function'
         ? await this.videoService.packaging(ownerId, idea.videoId).catch(() => null)
         : null;
-      const future = idea.publishAt && new Date(idea.publishAt).getTime() > Date.now() + 60_000;
-      const privacy = future ? 'private' : channel.automation.publishPrivacy;
+      const future = publishing.publishAt && new Date(publishing.publishAt).getTime() > Date.now() + 60_000;
+      const requestedPrivacy = ['public', 'unlisted', 'private'].includes(options?.privacyStatus)
+        ? options.privacyStatus
+        : channel.automation.publishPrivacy;
+      const privacy = future ? 'private' : requestedPrivacy;
       const cleanHashtag = (value) => String(value || '').replace(/[^\p{L}\p{M}\p{N}_]+/gu, '');
       const pillarTag = cleanHashtag(idea.contentPillar);
       const nicheTag = cleanHashtag(channel.niche);
       const isShorts = idea.format === 'shorts';
+      const isHindi = String(channel.language || 'en').toLowerCase().startsWith('hi')
+        || /[\u0900-\u097F]/.test(`${idea.title || ''} ${idea.spokenHook || ''}`);
+      let uploadTitle = String(videoPackage?.title || idea.title || '').trim();
+      if (isHindi && !/[A-Za-z]{2,}/.test(uploadTitle)) {
+        const englishSuffix = String(idea.primaryKeyword || idea.contentPillar || channel.niche || '')
+          .replace(/[^\x20-\x7E]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .split(' ')
+          .filter((w) => w.length > 2)
+          .slice(0, 4)
+          .join(' ') || (isShorts ? 'Hindi Shorts' : 'Explained in Hindi');
+        const candidateTitle = `${uploadTitle} | ${englishSuffix}`;
+        if (candidateTitle.length <= 100) uploadTitle = candidateTitle;
+      }
       const fallbackTags = [
         pillarTag ? `#${pillarTag}` : '',
         nicheTag ? `#${nicheTag}` : '',
         isShorts ? '#Shorts' : '#YouTube',
       ].filter(Boolean).join(' ');
-      let descriptionText = String(videoPackage?.description || `${idea.primaryKeyword}: ${idea.spokenHook}\n\n${idea.narrativeArc}\n\nABOUT THIS CHANNEL:\n${channel.name} creates ${channel.niche} videos for ${channel.targetAudience}.\n\n${fallbackTags}`);
+      let descriptionText = String(videoPackage?.description || `${idea.spokenHook}\n\n${idea.narrativeArc}${isHindi ? `\n\n📌 In This Video (Hindi + English):\n${channel.niche} — ${idea.contentPillar || idea.primaryKeyword || 'Explained in Hindi'}` : ''}\n\nABOUT THIS CHANNEL:\n${channel.name} creates ${channel.niche} videos for ${channel.targetAudience}.\n\n${fallbackTags}`);
       if (isShorts && !/#shorts\b/i.test(descriptionText)) {
         descriptionText = `${descriptionText}\n\n#Shorts`;
       }
@@ -274,14 +325,14 @@ export class YouTubePublisherService {
         : (/\b(meditat|sleep|mindful|relax|affirmation|calm)\b/i.test(`${channel.niche} ${idea.contentPillar}`) ? '22' : '27');
       const metadata = {
         snippet: {
-          title: idea.title.slice(0, 100),
+          title: uploadTitle.slice(0, 100),
           description: descriptionText.slice(0, 5_000),
           tags,
           categoryId: String(channel.youtube?.categoryId || inferredCategory),
           defaultLanguage: channel.language,
           defaultAudioLanguage: channel.language,
         },
-        status: { privacyStatus: privacy, selfDeclaredMadeForKids: false, ...(future ? { publishAt: idea.publishAt } : {}) },
+        status: { privacyStatus: privacy, selfDeclaredMadeForKids: false, ...(future ? { publishAt: publishing.publishAt } : {}) },
       };
       const initiate = await this.fetch(`${YOUTUBE_UPLOAD}/videos?uploadType=resumable&part=snippet,status`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Length': String(stat.size), 'X-Upload-Content-Type': 'video/mp4' }, body: JSON.stringify(metadata), signal: AbortSignal.timeout(30_000) });
       const uploadUrl = initiate.headers.get('location');

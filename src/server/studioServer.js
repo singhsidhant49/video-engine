@@ -133,7 +133,7 @@ app.patch('/v1/settings', apiAuth, apiRateLimit, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 app.use('/v1', apiAuth, apiRateLimit,
-  createChannelApiRouter({ store: channelStore, director: channelDirector, videoService: videoJobService, publisher: youtubePublisher, publishingEnabled: config.server.youtubePublishingEnabled }),
+  createChannelApiRouter({ store: channelStore, director: channelDirector, videoService: videoJobService, publisher: youtubePublisher, publishingEnabled: config.server.youtubePublishingEnabled, scheduler: channelScheduler }),
   createVideoApiRouter({ service: videoJobService }));
 
 // Serve static assets (audio, videos, media, public files)
@@ -227,7 +227,7 @@ app.get(['/terms', '/terms-of-service', '/dashboard/terms.html'], (req, res) => 
 
 // Serve the route-based Studio dashboard. Keeping these as real URLs makes
 // navigation, refreshes and browser history work without a client router.
-const studioPages = ['/signin', '/login', '/dashboard', '/dashboard/overview', '/dashboard/calendar', '/dashboard/production', '/dashboard/channels', '/dashboard/ideas', '/dashboard/alerts', '/dashboard/analytics', '/dashboard/settings'];
+const studioPages = ['/signin', '/login', '/dashboard', '/dashboard/overview', '/dashboard/calendar', '/dashboard/schedule', '/dashboard/production', '/dashboard/channels', '/dashboard/ideas', '/dashboard/alerts', '/dashboard/analytics', '/dashboard/settings'];
 app.get(studioPages, (req, res) => {
   res.sendFile(path.join(config.publicDir, 'dashboard', 'studio.html'));
 });

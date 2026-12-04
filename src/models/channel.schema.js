@@ -27,6 +27,7 @@ export const ProductionDefaultsSchema = z.object({
   // primary contentType remains the normalized production source of truth.
   supportedContentTypes: z.array(z.string().trim().min(1).max(80)).default(['explainer']),
   voice: z.string().trim().max(80).default('auto'),
+  voiceSpeed: z.number().min(0.5).max(2.0).default(1.0),
   music: z.string().trim().max(120).default('auto'),
   imageSource: z.enum(['stock', 'ai']).default('stock'),
   imageProvider: z.string().trim().max(40).nullable().default(null),
@@ -51,6 +52,9 @@ export const AutomationSettingsSchema = z.object({
   autoReplenishIdeas: z.boolean().default(true),
   minLeadMinutes: z.number().int().min(5).max(10_080).default(60),
   publishPrivacy: z.enum(['private', 'unlisted', 'public']).default('private'),
+  strategyMode: z.enum(['auto', 'manual']).default('auto'),
+  shortsDays: z.array(z.number().int().min(0).max(6)).max(7).default([]),
+  landscapeDays: z.array(z.number().int().min(0).max(6)).max(7).default([]),
   lastScheduledAt: z.string().datetime().nullable().default(null),
   lastError: z.string().max(1_000).nullable().default(null),
   consecutiveFailures: z.number().int().min(0).max(20).default(0),
@@ -143,6 +147,7 @@ export const ChannelPatchSchema = z.object({
     contentType: ProductionContentTypeSchema.optional(),
     supportedContentTypes: z.array(z.string().trim().min(1).max(80)).optional(),
     voice: z.string().trim().max(80).optional(),
+    voiceSpeed: z.number().min(0.5).max(2.0).optional(),
     music: z.string().trim().max(120).optional(),
     imageSource: z.enum(['stock', 'ai']).optional(),
     imageProvider: z.string().trim().max(40).nullable().optional(),
@@ -166,6 +171,9 @@ export const ChannelPatchSchema = z.object({
     autoReplenishIdeas: z.boolean().optional(),
     minLeadMinutes: z.number().int().min(5).max(10_080).optional(),
     publishPrivacy: z.enum(['private', 'unlisted', 'public']).optional(),
+    strategyMode: z.enum(['auto', 'manual']).optional(),
+    shortsDays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
+    landscapeDays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
   }).strict().optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, { message: 'At least one channel field is required' });
 

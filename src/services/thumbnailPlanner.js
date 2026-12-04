@@ -737,9 +737,9 @@ ${scriptSummary ? `- Script highlights & payoff: ${scriptSummary}\n` : ''}- Audi
 STRICT RULES:
 1. One single clear focal subject or visual metaphor per concept — ZERO collages, ZERO grids, ZERO UI screenshots, ZERO speech bubbles, ZERO chat bubbles, ZERO floating text inside the image! (Typography is rendered separately; image artwork must stay 100% textless.)
 2. ${langInstruction}
-3. NEVER repeat the full video title verbatim AND NEVER contradict the video's thesis! If the title debunks a myth or says X fails, thumbnail copy must support the real truth/twist—not repeat the debunked claim as true. Title gives context; thumbnail delivers the emotional curiosity hook or tension in complete, self-contained phrasing.
+3. NEVER repeat the full video title verbatim AND NEVER contradict the video's thesis! If the title debunks a myth or says X fails, thumbnail copy must support the real truth/twist—not repeat the debunked claim as true. Title gives context; thumbnail delivers the scroll-stopping emotional curiosity hook, personal stakes, or counter-intuitive tension in complete, self-contained phrasing that makes a viewer immediately click.
 4. Choose "thumbnailStyle" per concept from [${styleChoices}] so the 3 concepts vary meaningfully (${meditation ? 'calm sanctuary imagery only' : 'e.g., A: emotional or cinematic_documentary, B: conceptual or comparison, C: illustrated or minimalist_bold'}).
-5. NEVER emit generic filler, vague cliffhangers without a complete verb/subject, or subjectless sentence fragments. Every single word of thumbnailText must earn curiosity specifically for THIS video.
+5. NEVER emit generic filler, vague cliffhangers without a complete verb/subject, truncated 4-word fragments, or subjectless sentence fragments. Every single word of thumbnailText must earn curiosity specifically for THIS video and read like a top 0.1% MrBeast / Veritasium / Dhruv Rathee thumbnail.
 6. Specify expressive human emotion or strong conceptual object, dramatic directional rim light, vibrant subject/background separation, dark uncluttered negative space opposite the text zone, and leave the bottom-right corner uncluttered (YouTube duration pill sits there).
 
 Return JSON only:

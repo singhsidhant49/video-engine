@@ -13,8 +13,15 @@ const state = {
   channels: [],
   ideas: [],
   calendarItems: [],
-  calendarView: 'agenda',
+  scheduleOverview: null,
+  calendarView: 'month',
   calendarMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+  calendarWeekStart: (() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - d.getDay());
+    return d;
+  })(),
   alertsData: { counts: { total: 0, critical: 0, error: 0, warning: 0 }, alerts: [] },
   alertFilter: 'all',
   thumbnailSettings: null,
@@ -135,6 +142,7 @@ async function logout() {
   renderChannels();
   renderIdeas();
   renderCalendar();
+renderScheduleOverview();
   renderAlerts();
   renderPerformance();
   renderPerformanceSummary();
@@ -152,6 +160,7 @@ function toast(message) {
 const routes = {
   overview: ['STUDIO', 'Overview'],
   calendar: ['SCHEDULE', 'Content Calendar'],
+  schedule: ['CRON & QUEUE', 'Cron & Queue'],
   production: ['CREATE', 'Productions'],
   channels: ['AUTOMATION', 'Channels'],
   ideas: ['GROWTH ENGINE', 'Ideas & Packaging'],
@@ -348,13 +357,36 @@ function renderChannels() {
   renderProductionInsights();
 }
 
+function renderPortfolioGuardrailBar(summary) {
+  const bar = $('portfolioGuardrailBar');
+  if (!bar) return;
+  if (!summary) { bar.hidden = true; return; }
+  const q = summary.youtubeDailyQuota || {};
+  const providers = summary.queueGuardrails?.stockProviders || {};
+  const cooling = Object.entries(providers).filter(([, p]) => Number(p?.cooldownSeconds || 0) > 0);
+  const stockLabel = cooling.length
+    ? cooling.map(([host, p]) => `${host} (${p.cooldownSeconds}s cooldown)`).join(', ')
+    : 'All stock APIs healthy';
+  bar.hidden = false;
+  bar.innerHTML = [
+    `<span class="calendar-stat-pill"><strong>${q.usedUploadsToday ?? 0} / ${q.maxDailyUploads ?? 5}</strong> YouTube uploads today</span>`,
+    `<span class="calendar-stat-pill ready"><strong>${summary.autoStrategyChannels ?? 0}</strong> Auto-Pilot channels</span>`,
+    summary.manualStrategyChannels ? `<span class="calendar-stat-pill"><strong>${summary.manualStrategyChannels}</strong> Manual</span>` : '',
+    `<span class="calendar-stat-pill ${cooling.length ? 'failed' : ''}"><strong>${escapeHtml(stockLabel)}</strong></span>`,
+  ].filter(Boolean).join('');
+}
+
 async function loadChannels() {
-  if (!state.authenticated) { renderChannels(); return; }
+  if (!state.authenticated) { renderChannels(); renderPortfolioGuardrailBar(null); return; }
   try {
-    const result = await api('/v1/channels');
+    const [result, summary] = await Promise.all([
+      api('/v1/channels'),
+      api('/v1/channels/strategy-summary').catch(() => null),
+    ]);
     state.channels = result.channels || [];
     state.publishingEnabled = Boolean(result.publishingEnabled);
     renderChannels();
+    renderPortfolioGuardrailBar(summary);
   } catch (error) {
     handleApiError(error);
   }
@@ -370,18 +402,124 @@ function ideaCard(idea) {
   return `<article class="idea-card" data-idea-card="${idea.id}"><div class="card-top"><div><div class="badge-row compact"><span class="badge accent">${escapeHtml(idea.format)}</span><span class="badge">${durationLabel(idea.durationSeconds)}</span><span class="badge">${escapeHtml(label(idea.trafficStrategy))}</span>${scheduledBadge}</div></div><div class="idea-score">${idea.compositeScore}<small>/40</small></div></div><h3>${escapeHtml(idea.title)}</h3><p class="card-copy"><strong>Hook:</strong> ${escapeHtml(idea.spokenHook)}</p><div class="idea-detail"><strong>Keyword</strong> · ${escapeHtml(idea.primaryKeyword)}<br><strong>Why it wins</strong> · ${escapeHtml(idea.whyThisIdea)}<br><strong>Thumbnail</strong> · ${escapeHtml(idea.thumbnailConcept)}<br><strong>Market</strong> · ${market.mode === 'observed_search_results' ? `${market.observedResults || 0} observed results` : 'Channel profile inputs'}</div>${titleOptions && thumbnailOptions ? `<div class="experiment-picker"><label class="field"><span>Title winner (auto-selected ★)</span><select data-experiment-title>${titleOptions}</select></label><label class="field"><span>Thumbnail winner (auto-selected ★)</span><select data-experiment-thumbnail>${thumbnailOptions}</select></label><button data-idea-action="experiment" data-id="${idea.id}">Save selection</button></div>` : ''}<div class="badge-row"><span class="badge">Retention ${idea.retentionScore}</span><span class="badge">Title ${idea.titleScore}</span><span class="badge">${escapeHtml(idea.status)}</span>${idea.packagingEdited ? '<span class="badge accent">Custom edited</span>' : '<span class="badge green">Auto-picked</span>'}</div><div class="actions">${idea.status === 'draft' ? `<button class="primary-action" data-idea-action="approve" data-id="${idea.id}">Approve</button><button data-idea-action="reject" data-id="${idea.id}">Reject</button>` : ''}${canEdit ? `<button data-idea-action="edit" data-channel="${idea.channelId}" data-id="${idea.id}">Edit / Schedule</button>` : ''}${canProduce ? `<button class="primary-action" data-idea-action="produce" data-id="${idea.id}">Produce video</button>` : ''}${idea.videoId ? `<button data-idea-action="video" data-video-id="${idea.videoId}">View video</button>` : ''}${!['queued', 'producing', 'publishing'].includes(idea.status) ? `<button class="danger" data-idea-action="delete" data-channel="${idea.channelId}" data-id="${idea.id}">Delete</button>` : ''}</div></article>`;
 }
 
+function localDateKey(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+async function postCalendarItemNow(channelId, ideaId) {
+  const item = (state.calendarItems || []).find((i) => i.id === ideaId);
+  if (!item) return;
+  const isRepost = item.status === 'published';
+  if (isRepost && !confirm('Repost and publish this video to YouTube immediately?')) return;
+  try {
+    await api(`/v1/channels/${channelId}/ideas/${ideaId}/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ repost: isRepost, publishAt: null }),
+    });
+    toast(isRepost ? 'YouTube repost queued immediately' : 'Post Now queued to YouTube');
+    if ($('ideaEditDialog')?.open) $('ideaEditDialog').close();
+    await Promise.all([loadCalendar(), loadAlerts(), loadIdeas()]);
+  } catch (error) {
+    if ($('ideaEditDialog')?.open && $('ideaEditError')) $('ideaEditError').textContent = error.message;
+    handleApiError(error);
+  }
+}
+
+async function rescheduleCalendarItemToDate(channelId, ideaId, targetDateKey) {
+  const item = (state.calendarItems || []).find((i) => i.id === ideaId);
+  if (!item) return;
+  let newPublishAt = null;
+  if (targetDateKey) {
+    const [yr, mo, da] = targetDateKey.split('-').map(Number);
+    const prev = item.publishAt ? new Date(item.publishAt) : null;
+    const hours = prev && !Number.isNaN(prev.getTime()) ? prev.getHours() : 12;
+    const mins = prev && !Number.isNaN(prev.getTime()) ? prev.getMinutes() : 0;
+    const nextDate = new Date(yr, mo - 1, da, hours, mins, 0, 0);
+    newPublishAt = nextDate.toISOString();
+  }
+  const previousPublishAt = item.publishAt;
+  item.publishAt = newPublishAt;
+  renderCalendar();
+renderScheduleOverview();
+  try {
+    await api(`/v1/channels/${channelId}/ideas/${ideaId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ publishAt: newPublishAt }),
+    });
+    toast(newPublishAt ? `Rescheduled to ${dateLabel(newPublishAt)}` : 'Moved to Unscheduled');
+    await Promise.all([loadCalendar(), loadIdeas()]);
+  } catch (error) {
+    item.publishAt = previousPublishAt;
+    renderCalendar();
+renderScheduleOverview();
+    handleApiError(error);
+  }
+}
+
+function renderCalendarCard(item, { showThumb = true } = {}) {
+  const timeStr = item.publishAt
+    ? new Date(item.publishAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : 'Unscheduled';
+  const displayTitle = item.youtubeTitle || item.title;
+  const canPostNow = state.publishingEnabled && item.youtubeConnected && item.videoId && ['ready', 'publish_failed'].includes(item.status);
+  const thumbHtml = showThumb && item.hasThumbnail && item.videoId
+    ? `<img class="calendar-card-thumb" src="/v1/videos/${encodeURIComponent(item.videoId)}/thumbnail" alt="" loading="lazy">`
+    : '';
+  const postNowHtml = canPostNow
+    ? `<span role="button" tabindex="0" class="calendar-card-postnow" data-calendar-post-now="${item.id}" data-channel="${item.channelId}" title="Publish to YouTube right now">Post Now</span>`
+    : '';
+  return `<button type="button" class="calendar-card ${escapeHtml(item.status)}" draggable="true" data-calendar-edit="${item.id}" data-channel="${item.channelId}" data-drag-idea="${item.id}" data-drag-channel="${item.channelId}">
+    <div class="calendar-card-top">
+      <span class="calendar-card-time">${escapeHtml(timeStr)}</span>
+      <span class="calendar-card-format">${escapeHtml(item.format === 'shorts' ? 'Shorts' : '16:9')}</span>
+    </div>
+    ${thumbHtml}
+    <div class="calendar-card-title">${escapeHtml(displayTitle)}</div>
+    <div class="calendar-card-foot">
+      <span>${escapeHtml(item.channelName)} · ${escapeHtml(label(item.status))}</span>
+      ${postNowHtml}
+    </div>
+  </button>`;
+}
+
 function renderCalendar() {
   const items = state.calendarItems || [];
   const channelFilter = $('calendarChannelFilter')?.value || '';
   const statusFilter = $('calendarStatusFilter')?.value || '';
+  const formatFilter = $('calendarFormatFilter')?.value || '';
+  const searchQuery = ($('calendarSearchInput')?.value || '').trim().toLowerCase();
   const filtered = items.filter((item) =>
     (!channelFilter || item.channelId === channelFilter)
-    && (!statusFilter || item.status === statusFilter));
+    && (!statusFilter || item.status === statusFilter)
+    && (!formatFilter || item.format === formatFilter)
+    && (!searchQuery || `${item.youtubeTitle || ''} ${item.title || ''} ${item.primaryKeyword || ''} ${item.channelName || ''}`.toLowerCase().includes(searchQuery)));
+
+  if ($('calendarSummary')) {
+    const counts = { total: filtered.length, scheduled: 0, ready: 0, published: 0, unscheduled: 0, failed: 0 };
+    for (const item of filtered) {
+      if (item.publishAt) counts.scheduled += 1;
+      else counts.unscheduled += 1;
+      if (item.status === 'ready') counts.ready += 1;
+      if (item.status === 'published') counts.published += 1;
+      if (item.status === 'failed' || item.status === 'publish_failed') counts.failed += 1;
+    }
+    $('calendarSummary').innerHTML = [
+      `<span class="calendar-stat-pill"><strong>${counts.total}</strong> Total</span>`,
+      `<span class="calendar-stat-pill"><strong>${counts.scheduled}</strong> Scheduled</span>`,
+      counts.unscheduled ? `<span class="calendar-stat-pill"><strong>${counts.unscheduled}</strong> Unscheduled</span>` : '',
+      `<span class="calendar-stat-pill ready"><strong>${counts.ready}</strong> Ready to Post</span>`,
+      `<span class="calendar-stat-pill published"><strong>${counts.published}</strong> Published</span>`,
+      counts.failed ? `<span class="calendar-stat-pill failed"><strong>${counts.failed}</strong> Failed</span>` : '',
+    ].filter(Boolean).join('');
+  }
 
   if ($('overviewCalendar')) {
     const upcoming = items.filter((item) => ['approved', 'queued', 'producing', 'ready', 'publishing'].includes(item.status)).slice(0, 4);
     $('overviewCalendar').innerHTML = upcoming.length
-      ? upcoming.map((item) => `<article class="calendar-row"><div class="slot-time"><strong>${item.publishAt ? escapeHtml(dateLabel(item.publishAt)) : 'Unscheduled slot'}</strong><small>${escapeHtml(item.channelName)} · ${escapeHtml(item.format)}</small></div><div><strong>${escapeHtml(item.title)}</strong><div class="badge-row compact" style="margin:6px 0 0"><span class="badge ${item.status === 'ready' || item.status === 'published' ? 'green' : 'amber'}">${escapeHtml(label(item.status))}</span><span class="badge">${durationLabel(item.durationSeconds)}</span></div></div><div class="actions" style="margin:0">${item.videoId && item.status === 'ready' ? `<button class="primary-action" data-video-action="review" data-id="${item.videoId}">Review</button>` : ''}<button data-calendar-edit="${item.id}" data-channel="${item.channelId}">Schedule</button></div></article>`).join('')
+      ? upcoming.map((item) => `<article class="calendar-row"><div class="slot-time"><strong>${item.publishAt ? escapeHtml(dateLabel(item.publishAt)) : 'Unscheduled slot'}</strong><small>${escapeHtml(item.channelName)} · ${escapeHtml(item.format)}</small></div><div><strong>${escapeHtml(item.youtubeTitle || item.title)}</strong><div class="badge-row compact" style="margin:6px 0 0"><span class="badge ${item.status === 'ready' || item.status === 'published' ? 'green' : 'amber'}">${escapeHtml(label(item.status))}</span><span class="badge">${durationLabel(item.durationSeconds)}</span></div></div><div class="actions" style="margin:0">${item.videoId && item.status === 'ready' ? `<button class="primary-action" data-video-action="review" data-id="${item.videoId}">Review</button>` : ''}<button data-calendar-edit="${item.id}" data-channel="${item.channelId}">Inspect</button></div></article>`).join('')
       : '<div class="empty">No scheduled releases yet. Enable automation on a channel or schedule an idea.</div>';
   }
 
@@ -389,25 +527,96 @@ function renderCalendar() {
   if (!container) return;
 
   const isMonth = state.calendarView === 'month';
-  if ($('calendarPrevMonth')) $('calendarPrevMonth').hidden = !isMonth;
-  if ($('calendarNextMonth')) $('calendarNextMonth').hidden = !isMonth;
+  const isWeek = state.calendarView === 'week';
+  const showPeriodNav = isMonth || isWeek;
+  if ($('calendarPrevMonth')) $('calendarPrevMonth').hidden = !showPeriodNav;
+  if ($('calendarNextMonth')) $('calendarNextMonth').hidden = !showPeriodNav;
+  if ($('calendarTodayBtn')) $('calendarTodayBtn').hidden = !showPeriodNav;
   if ($('calendarMonthLabel')) {
-    $('calendarMonthLabel').hidden = !isMonth;
-    $('calendarMonthLabel').textContent = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(state.calendarMonth);
+    $('calendarMonthLabel').hidden = !showPeriodNav;
+    if (isMonth) {
+      $('calendarMonthLabel').textContent = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(state.calendarMonth);
+    } else if (isWeek) {
+      const wEnd = new Date(state.calendarWeekStart.getFullYear(), state.calendarWeekStart.getMonth(), state.calendarWeekStart.getDate() + 6);
+      const fmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+      $('calendarMonthLabel').textContent = `${fmt.format(state.calendarWeekStart)} – ${fmt.format(wEnd)}`;
+    }
   }
 
-  if (!isMonth) {
+  const unscheduled = filtered.filter((item) => !item.publishAt);
+  const tray = $('calendarUnscheduledTray');
+  if (tray) {
+    if ((isMonth || isWeek) && unscheduled.length) {
+      tray.hidden = false;
+      tray.innerHTML = `<div class="calendar-unscheduled-head"><span>Unscheduled Videos (${unscheduled.length}) — drag onto any calendar day to schedule</span><span class="muted">Drop here to unschedule</span></div><div class="calendar-unscheduled-list">${unscheduled.map((item) => renderCalendarCard(item, { showThumb: true })).join('')}</div>`;
+    } else {
+      tray.hidden = true;
+      tray.innerHTML = '';
+    }
+  }
+
+  const renderRowActions = (item) => {
+    const previewBtn = item.videoId && ['ready', 'published', 'publish_failed'].includes(item.status)
+      ? `<button class="primary-action" data-calendar-edit="${item.id}" data-channel="${item.channelId}">Preview &amp; Details</button><button data-video-action="download" data-id="${item.videoId}">Download MP4</button>`
+      : '';
+    const canPost = state.publishingEnabled && item.youtubeConnected && item.videoId && ['ready', 'publish_failed'].includes(item.status);
+    const postNowBtn = canPost
+      ? `<button class="primary-action" data-calendar-post-now="${item.id}" data-channel="${item.channelId}">Post Now</button>`
+      : '';
+    const publishBtn = canPost && item.publishAt
+      ? `<button data-calendar-publish="${item.id}" data-channel="${item.channelId}">${item.status === 'publish_failed' ? 'Retry Schedule' : 'Schedule Upload'}</button>`
+      : '';
+    const canRepost = state.publishingEnabled && item.youtubeConnected && item.videoId && item.status === 'published';
+    const repostBtn = canRepost
+      ? `<button data-calendar-repost="${item.id}" data-channel="${item.channelId}">Repost</button>`
+      : '';
+    const produceBtn = ['draft', 'approved', 'failed'].includes(item.status)
+      ? `<button data-calendar-produce="${item.id}" data-channel="${item.channelId}">${item.status === 'failed' ? 'Retry produce' : 'Produce now'}</button>`
+      : '';
+    return `${previewBtn}${postNowBtn}${publishBtn}${repostBtn}${produceBtn}<button data-calendar-edit="${item.id}" data-channel="${item.channelId}">Reschedule</button>`;
+  };
+
+  if (state.calendarView === 'agenda') {
     container.innerHTML = filtered.length
       ? `<div class="calendar-agenda">${filtered.map((item) => {
-        const readyActions = item.videoId && item.status === 'ready'
-          ? `<button class="primary-action" data-video-action="review" data-id="${item.videoId}">Preview</button><button data-video-action="download" data-id="${item.videoId}">Download MP4</button>${state.publishingEnabled && item.youtubeConnected ? `<button class="primary-action" data-calendar-publish="${item.id}" data-channel="${item.channelId}">Publish to YouTube</button>` : ''}`
+        const ytLink = item.youtubeVideoId
+          ? `<a class="calendar-youtube-link" href="https://www.youtube.com/watch?v=${encodeURIComponent(item.youtubeVideoId)}" target="_blank" rel="noopener noreferrer">YouTube: ${escapeHtml(item.youtubeVideoId)} ↗</a>`
           : '';
-        const produceBtn = ['draft', 'approved', 'failed'].includes(item.status)
-          ? `<button data-calendar-produce="${item.id}" data-channel="${item.channelId}">Produce now</button>`
+        const thumbEl = item.hasThumbnail && item.videoId
+          ? `<img class="calendar-row-thumb" src="/v1/videos/${encodeURIComponent(item.videoId)}/thumbnail" alt="" loading="lazy">`
           : '';
-        return `<article class="calendar-row"><div class="slot-time"><strong>${item.publishAt ? escapeHtml(dateLabel(item.publishAt)) : 'Unscheduled'}</strong><small>${escapeHtml(item.channelName)} · ${escapeHtml(item.timezone || 'UTC')}</small></div><div><div class="badge-row compact"><span class="badge ${item.status === 'ready' || item.status === 'published' ? 'green' : item.status === 'failed' || item.status === 'publish_failed' ? 'red' : 'amber'}">${escapeHtml(label(item.status))}</span><span class="badge accent">${escapeHtml(item.format)}</span><span class="badge">${durationLabel(item.durationSeconds)}</span>${item.youtubeVideoId ? `<span class="badge green">YouTube: ${escapeHtml(item.youtubeVideoId)}</span>` : ''}</div><h3 style="margin:4px 0;font-size:16px">${escapeHtml(item.title)}</h3><p class="muted" style="margin:0;font-size:12px">Thumbnail: ${escapeHtml(item.thumbnailConcept)}</p>${item.error ? `<p class="error-text" style="margin-top:6px">${escapeHtml(item.error)}</p>` : ''}</div><div class="actions" style="margin:0">${readyActions}${produceBtn}<button data-calendar-edit="${item.id}" data-channel="${item.channelId}">Edit / Reschedule</button></div></article>`;
+        const destText = item.youtubeConnected
+          ? `To: ${item.youtubeChannelTitle || 'YouTube'} (${item.publishPrivacy || 'private'})`
+          : 'YouTube not connected';
+        return `<article class="calendar-row"><div class="slot-time"><strong>${item.publishAt ? escapeHtml(dateLabel(item.publishAt)) : 'Unscheduled'}</strong><small>${escapeHtml(item.channelName)} · ${escapeHtml(item.timezone || 'UTC')}</small><small>${escapeHtml(destText)}</small></div><div style="display:flex;gap:12px;align-items:center;min-width:0">${thumbEl}<div style="min-width:0"><div class="badge-row compact"><span class="badge ${item.status === 'ready' || item.status === 'published' ? 'green' : item.status === 'failed' || item.status === 'publish_failed' ? 'red' : 'amber'}">${escapeHtml(label(item.status))}</span><span class="badge accent">${escapeHtml(item.format)}</span><span class="badge">${durationLabel(item.durationSeconds)}</span>${ytLink}</div><h3 style="margin:4px 0;font-size:15px">${escapeHtml(item.youtubeTitle || item.title)}</h3><p class="muted" style="margin:0;font-size:12px">${escapeHtml(item.thumbnailOverlayText ? `Thumbnail: "${item.thumbnailOverlayText}"` : item.thumbnailConcept)}</p>${item.error ? `<p class="calendar-slot-error">${escapeHtml(item.error)}</p>` : ''}</div></div><div class="actions" style="margin:0">${renderRowActions(item)}</div></article>`;
       }).join('')}</div>`
       : '<div class="empty">No calendar entries match the selected filters.</div>';
+    return;
+  }
+
+  const todayKey = localDateKey(new Date().toISOString());
+  const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => `<div class="calendar-weekday">${d}</div>`).join('');
+  const byDay = new Map();
+  for (const item of filtered) {
+    const key = localDateKey(item.publishAt || '');
+    if (!key) continue;
+    if (!byDay.has(key)) byDay.set(key, []);
+    byDay.get(key).push(item);
+  }
+
+  if (isWeek) {
+    const cells = [];
+    for (let i = 0; i < 7; i++) {
+      const day = new Date(state.calendarWeekStart.getFullYear(), state.calendarWeekStart.getMonth(), state.calendarWeekStart.getDate() + i);
+      const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+      const dayItems = byDay.get(key) || [];
+      const isWeekend = day.getDay() === 0 || day.getDay() === 6 ? 'weekend' : '';
+      const isToday = key === todayKey ? 'today' : '';
+      const dayTitle = day.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const cards = dayItems.map((item) => renderCalendarCard(item, { showThumb: true })).join('');
+      cells.push(`<div class="calendar-cell ${isWeekend} ${isToday}" data-calendar-date="${key}"><div class="calendar-day-num"><span>${escapeHtml(dayTitle)}</span>${isToday ? '<span class="today-pill">Today</span>' : `<span class="calendar-day-count">${dayItems.length || ''}</span>`}</div>${cards}</div>`);
+    }
+    container.innerHTML = `<div class="calendar-week-grid">${weekdays}${cells.join('')}</div>`;
     return;
   }
 
@@ -416,34 +625,109 @@ function renderCalendar() {
   const firstDay = new Date(year, month, 1);
   const startOffset = firstDay.getDay();
   const gridStart = new Date(year, month, 1 - startOffset);
-  const todayKey = new Date().toISOString().slice(0, 10);
-  const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => `<div class="calendar-weekday">${d}</div>`).join('');
-  const byDay = new Map();
-  for (const item of filtered) {
-    const key = (item.publishAt || item.createdAt || '').slice(0, 10);
-    if (!key) continue;
-    if (!byDay.has(key)) byDay.set(key, []);
-    byDay.get(key).push(item);
-  }
   const cells = [];
   for (let i = 0; i < 42; i++) {
     const day = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
     const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
     const dayItems = byDay.get(key) || [];
     const muted = day.getMonth() !== month ? 'muted-day' : '';
+    const isWeekend = day.getDay() === 0 || day.getDay() === 6 ? 'weekend' : '';
     const isToday = key === todayKey ? 'today' : '';
-    const chips = dayItems.map((item) => `<button type="button" class="calendar-chip ${escapeHtml(item.status)}" data-calendar-edit="${item.id}" data-channel="${item.channelId}"><strong>${escapeHtml(item.channelName)}</strong><br>${escapeHtml(item.title)}</button>`).join('');
-    cells.push(`<div class="calendar-cell ${muted} ${isToday}"><div class="calendar-day-num"><span>${day.getDate()}</span><span>${dayItems.length ? `${dayItems.length}` : ''}</span></div>${chips}</div>`);
+    const cards = dayItems.map((item) => renderCalendarCard(item, { showThumb: dayItems.length <= 2 })).join('');
+    cells.push(`<div class="calendar-cell ${muted} ${isWeekend} ${isToday}" data-calendar-date="${key}"><div class="calendar-day-num"><span>${day.getDate()}</span>${isToday ? '<span class="today-pill">Today</span>' : `<span class="calendar-day-count">${dayItems.length ? `${dayItems.length}` : ''}</span>`}</div>${cards}</div>`);
   }
   container.innerHTML = `<div class="calendar-month-grid">${weekdays}${cells.join('')}</div>`;
 }
 
+function renderScheduleOverview() {
+  const metricsEl = $('scheduleQueueMetrics');
+  const container = $('scheduleCronContainer');
+  if (!metricsEl || !container) return;
+  const data = state.scheduleOverview;
+  if (!data) {
+    metricsEl.innerHTML = '';
+    container.innerHTML = '<div class="empty">Loading channel cron schedules…</div>';
+    return;
+  }
+  const q = data.queue || {};
+  const prodGapMin = Math.round(Number(q.minProductionGapMs || 0) / 60_000);
+  const pubGapMin = Math.round(Number(q.minPublishGapMs || 0) / 60_000);
+  const cooling = Object.entries(q.stockProviders || {}).filter(([, p]) => Number(p?.cooldownSeconds || 0) > 0);
+  const holdText = q.rateLimitHoldUntil
+    ? `Rate-limit hold until ${dateLabel(q.rateLimitHoldUntil)}`
+    : cooling.length
+      ? cooling.map(([h, p]) => `${h} (${p.cooldownSeconds}s)`).join(', ')
+      : 'All APIs healthy';
+
+  metricsEl.innerHTML = [
+    `<div class="panel metric-card"><span class="eyebrow">PRODUCTION ROTATION</span><strong>${prodGapMin}m gap</strong><small>${q.lastProducedChannelId ? `Last: ${escapeHtml(q.lastProducedChannelId)}` : 'Alternating round-robin ready'}</small></div>`,
+    `<div class="panel metric-card"><span class="eyebrow">YOUTUBE PUBLISH GAP</span><strong>${pubGapMin}m gap</strong><small>${q.nextPublishEligibleAt ? `Next slot: ${escapeHtml(dateLabel(q.nextPublishEligibleAt))}` : 'Ready for next upload'}</small></div>`,
+    `<div class="panel metric-card"><span class="eyebrow">YOUTUBE QUOTA TODAY</span><strong>${q.todayUploads ?? 0} / ${q.maxDailyUploads ?? 5}</strong><small>${q.youtubeQuotaHoldUntil ? `Quota hold until ${escapeHtml(dateLabel(q.youtubeQuotaHoldUntil))}` : 'Uploads remaining today'}</small></div>`,
+    `<div class="panel metric-card"><span class="eyebrow">API &amp; STOCK GUARDRAILS</span><strong style="font-size:16px">${escapeHtml(holdText)}</strong><small>Auto-pauses &amp; resumes on 429 cooldown</small></div>`,
+  ].join('');
+
+  const rows = data.channels || [];
+  if (!rows.length) {
+    container.innerHTML = '<div class="empty">No channels configured yet. Create a channel to see its cron schedule.</div>';
+    return;
+  }
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const formatDayList = (arr) => (arr && arr.length ? arr.map((d) => dayNames[d] || d).join(', ') : 'Auto');
+
+  container.innerHTML = `<div class="calendar-agenda">${rows.map((ch) => {
+    const statusBadge = ch.nextRetryAt
+      ? `<span class="badge amber">Cooldown until ${escapeHtml(dateLabel(ch.nextRetryAt))}</span>`
+      : ch.enabled
+        ? '<span class="badge green">Automation Active</span>'
+        : '<span class="badge">Paused</span>';
+    const strategyBadge = `<span class="badge accent">${escapeHtml(ch.strategyMode === 'auto' ? 'Auto-Pilot' : 'Manual')}</span>`;
+    return `<article class="calendar-row">
+      <div class="slot-time">
+        <strong>${ch.nextProductionAt ? escapeHtml(dateLabel(ch.nextProductionAt)) : 'Not scheduled'}</strong>
+        <small>Next Production Cron</small>
+        <small>${escapeHtml(ch.scheduleCron)} (${escapeHtml(ch.timezone)})</small>
+      </div>
+      <div>
+        <div class="badge-row compact">
+          ${statusBadge}
+          ${strategyBadge}
+          <span class="badge">${escapeHtml(ch.voice)} · ${escapeHtml(String(ch.voiceSpeed))}x</span>
+          <span class="badge">Pending: ${ch.pendingVideos} · Ready: ${ch.readyVideos}</span>
+        </div>
+        <h3 style="margin:4px 0;font-size:16px">${escapeHtml(ch.name)}</h3>
+        <p class="muted" style="margin:0;font-size:12px">
+          Release slot: <strong>${ch.nextReleaseAt ? escapeHtml(dateLabel(ch.nextReleaseAt)) : 'Same'}</strong> (${escapeHtml(ch.publishScheduleCron || ch.scheduleCron)})
+          · Shorts: <strong>${escapeHtml(formatDayList(ch.shortsDays))}</strong>
+          · Long-form: <strong>${escapeHtml(formatDayList(ch.landscapeDays))}</strong>
+          · YouTube: <strong>${escapeHtml(ch.youtubeConnected ? (ch.youtubeChannelTitle || 'Connected') : 'Not connected')}</strong>
+        </p>
+        ${ch.lastError ? `<p class="calendar-slot-error">${escapeHtml(ch.lastError)}</p>` : ''}
+      </div>
+      <div class="actions" style="margin:0">
+        <button data-alert-action="edit-channel" data-channel-id="${escapeHtml(ch.id)}">Edit Schedule</button>
+      </div>
+    </article>`;
+  }).join('')}</div>`;
+}
+
+async function loadScheduleOverview() {
+  if (!state.authenticated) { state.scheduleOverview = null; renderScheduleOverview(); return; }
+  try {
+    state.scheduleOverview = await api('/v1/schedule/overview');
+    renderScheduleOverview();
+  } catch (error) {
+    handleApiError(error);
+  }
+}
+
 async function loadCalendar() {
-  if (!state.authenticated) { state.calendarItems = []; renderCalendar(); return; }
+  if (!state.authenticated) { state.calendarItems = []; renderCalendar();
+renderScheduleOverview(); return; }
   try {
     const result = await api('/v1/calendar');
     state.calendarItems = result.items || [];
     renderCalendar();
+renderScheduleOverview();
   } catch (error) {
     handleApiError(error);
   }
@@ -700,6 +984,7 @@ function handleApiError(error) {
     renderChannels();
     renderIdeas();
     renderCalendar();
+renderScheduleOverview();
     renderPerformance();
   }
   $('healthText').textContent = error.message;
@@ -714,6 +999,7 @@ async function refreshAll() {
     singleRequest('video-summary', loadVideoSummary),
     singleRequest('channels', loadChannels),
     singleRequest('calendar', loadCalendar),
+    singleRequest('schedule', loadScheduleOverview),
     singleRequest('alerts', loadAlerts),
     singleRequest('settings', loadThumbnailSettings),
   ]);
@@ -739,7 +1025,7 @@ async function createVideo(event) {
     }
     const body = { prompt: $('prompt').value, profileId: $('profileId').value, niche: selectedChannel?.niche, output, creative, audio: $('voice').value !== 'auto' ? { voice: $('voice').value } : {}, subtitles: { enabled: defaults.subtitles !== false }, metadata: { source: 'dashboard', channelId: $('profileId').value, queuePriority: selectedChannel?.automation?.queuePriority || 'normal', maxPendingJobs: selectedChannel?.automation?.maxPendingJobs || 2 } };
     await api('/v1/videos', { method: 'POST', body: JSON.stringify(body) });
-    event.currentTarget.reset();
+    $('createForm')?.reset();
     $('tone').value = 'clear, compelling, and authoritative';
     syncDurationFields();
     $('formMessage').textContent = 'Production queued successfully.';
@@ -851,6 +1137,156 @@ function syncAutomationFields() {
   }
 }
 
+function pad2(num) {
+  return String(num).padStart(2, '0');
+}
+
+function getSelectedWeekdays() {
+  return [...document.querySelectorAll('#channelScheduleWeekdays .weekday-pill.active')].map((el) => el.dataset.dow);
+}
+
+function setSelectedWeekdays(days) {
+  const set = new Set((days || []).map(String));
+  document.querySelectorAll('#channelScheduleWeekdays .weekday-pill').forEach((el) => {
+    el.classList.toggle('active', set.has(el.dataset.dow));
+  });
+}
+
+function updateScheduleSummary() {
+  const tz = $('channelTimezone')?.value?.trim() || 'UTC';
+  const freq = $('channelScheduleFreq')?.value || 'daily';
+  const time = $('channelScheduleTime')?.value || '12:00';
+  const cron = $('channelCron')?.value?.trim() || '0 12 * * *';
+  let desc = `Daily at ${time}`;
+  if (freq === 'weekly') {
+    const names = { 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat', 0: 'Sun' };
+    const picked = getSelectedWeekdays().map((d) => names[d] || d);
+    desc = `${picked.length ? picked.join(', ') : 'Every day'} at ${time}`;
+  } else if (freq === 'monthly') {
+    const dateVal = $('channelScheduleDate')?.value || '';
+    const dayNum = dateVal ? Number(dateVal.split('-')[2]) : 1;
+    desc = `Monthly on day ${dayNum} at ${time}`;
+  } else if (freq === 'custom') {
+    desc = 'Custom cron';
+  }
+  if ($('channelScheduleSummary')) $('channelScheduleSummary').textContent = `${desc} (${tz}) · ${cron}`;
+
+  const pubMode = $('channelPublishMode')?.value || 'same';
+  const pubTime = $('channelPublishTime')?.value || '18:00';
+  const pubCron = $('channelPublishCron')?.value?.trim() || '';
+  if ($('channelPublishSummary')) {
+    $('channelPublishSummary').textContent = pubMode === 'same'
+      ? 'Same as production schedule'
+      : pubMode === 'custom_time'
+        ? `Release at ${pubTime} (${tz}) · ${pubCron || 'auto'}`
+        : `Custom release cron · ${pubCron || 'not set'}`;
+  }
+}
+
+function syncCronFromSchedulePicker() {
+  const freq = $('channelScheduleFreq')?.value || 'daily';
+  if ($('channelScheduleTimeField')) $('channelScheduleTimeField').hidden = freq === 'custom';
+  if ($('channelScheduleWeekdays')) $('channelScheduleWeekdays').hidden = freq !== 'weekly';
+  if ($('channelScheduleDateField')) $('channelScheduleDateField').hidden = freq !== 'monthly';
+  if ($('channelScheduleCronField')) $('channelScheduleCronField').hidden = freq !== 'custom';
+
+  if (freq !== 'custom') {
+    const [hhRaw, mmRaw] = ($('channelScheduleTime')?.value || '12:00').split(':');
+    const mm = Number(mmRaw) || 0;
+    const hh = Number(hhRaw) || 0;
+    if (freq === 'daily') {
+      $('channelCron').value = `${mm} ${hh} * * *`;
+    } else if (freq === 'weekly') {
+      const days = getSelectedWeekdays();
+      $('channelCron').value = `${mm} ${hh} * * ${days.length ? days.join(',') : '*'}`;
+    } else if (freq === 'monthly') {
+      const dateVal = $('channelScheduleDate')?.value || '';
+      const dom = dateVal ? Number(dateVal.split('-')[2]) || 1 : 1;
+      $('channelCron').value = `${mm} ${hh} ${dom} * *`;
+    }
+  }
+  syncPublishCronFromPicker();
+  updateScheduleSummary();
+}
+
+function syncPublishCronFromPicker() {
+  const mode = $('channelPublishMode')?.value || 'same';
+  if ($('channelPublishTimeField')) $('channelPublishTimeField').hidden = mode !== 'custom_time';
+  if ($('channelPublishCronField')) $('channelPublishCronField').hidden = mode !== 'custom_cron';
+  if (mode === 'same') {
+    $('channelPublishCron').value = '';
+  } else if (mode === 'custom_time') {
+    const parts = ($('channelCron')?.value || '0 12 * * *').trim().split(/\s+/);
+    const [hhRaw, mmRaw] = ($('channelPublishTime')?.value || '18:00').split(':');
+    const dom = parts[2] || '*';
+    const mon = parts[3] || '*';
+    const dow = parts[4] || '*';
+    $('channelPublishCron').value = `${Number(mmRaw) || 0} ${Number(hhRaw) || 0} ${dom} ${mon} ${dow}`;
+  }
+  updateScheduleSummary();
+}
+
+function syncSchedulePickerFromCron(cronStr, publishCronStr) {
+  const cron = (cronStr || '0 12 * * *').trim();
+  $('channelCron').value = cron;
+  const parts = cron.split(/\s+/);
+  const isSimpleMin = /^\d+$/.test(parts[0] || '');
+  const isSimpleHour = /^\d+$/.test(parts[1] || '');
+  if (parts.length === 5 && isSimpleMin && isSimpleHour && parts[3] === '*') {
+    const timeVal = `${pad2(parts[1])}:${pad2(parts[0])}`;
+    if ($('channelScheduleTime')) $('channelScheduleTime').value = timeVal;
+    if (parts[2] === '*' && parts[4] === '*') {
+      $('channelScheduleFreq').value = 'daily';
+    } else if (parts[2] === '*' && /^[\d,]+$/.test(parts[4])) {
+      $('channelScheduleFreq').value = 'weekly';
+      setSelectedWeekdays(parts[4].split(','));
+    } else if (/^\d+$/.test(parts[2]) && parts[4] === '*') {
+      $('channelScheduleFreq').value = 'monthly';
+      const now = new Date();
+      $('channelScheduleDate').value = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(Math.min(28, Number(parts[2]) || 1))}`;
+    } else {
+      $('channelScheduleFreq').value = 'custom';
+    }
+  } else {
+    $('channelScheduleFreq').value = 'custom';
+  }
+  if ($('channelScheduleFreq').value === 'weekly' && !getSelectedWeekdays().length) {
+    setSelectedWeekdays(['1', '3', '5']);
+  }
+  if ($('channelScheduleDate') && !$('channelScheduleDate').value) {
+    const now = new Date();
+    $('channelScheduleDate').value = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+  }
+
+  const pub = (publishCronStr || '').trim();
+  $('channelPublishCron').value = pub;
+  if (!pub) {
+    $('channelPublishMode').value = 'same';
+  } else {
+    const p = pub.split(/\s+/);
+    if (p.length === 5 && /^\d+$/.test(p[0]) && /^\d+$/.test(p[1]) && p[2] === (parts[2] || '*') && p[3] === (parts[3] || '*') && p[4] === (parts[4] || '*')) {
+      $('channelPublishMode').value = 'custom_time';
+      $('channelPublishTime').value = `${pad2(p[1])}:${pad2(p[0])}`;
+    } else {
+      $('channelPublishMode').value = 'custom_cron';
+    }
+  }
+  syncCronFromSchedulePicker();
+}
+
+function getFormatDays(format) {
+  const containerId = format === 'shorts' ? 'channelShortsDays' : 'channelLandscapeDays';
+  return [...document.querySelectorAll(`#${containerId} .weekday-pill.active`)].map((el) => Number(el.dataset.dow));
+}
+
+function setFormatDays(format, days) {
+  const containerId = format === 'shorts' ? 'channelShortsDays' : 'channelLandscapeDays';
+  const set = new Set((days || []).map(Number));
+  document.querySelectorAll(`#${containerId} .weekday-pill`).forEach((el) => {
+    el.classList.toggle('active', set.has(Number(el.dataset.dow)));
+  });
+}
+
 function openChannelDialog(channel = null) {
   state.editingChannelId = channel?.id || null;
   $('channelForm').reset();
@@ -885,20 +1321,23 @@ function openChannelDialog(channel = null) {
     $('channelContentType').value = defaults.contentType || 'auto';
     if ($('channelLanguage')) $('channelLanguage').value = channel.language?.toLowerCase().startsWith('hi') ? 'hi' : 'en';
     $('channelVoice').value = defaults.voice || 'auto';
+    if ($('channelVoiceSpeed')) $('channelVoiceSpeed').value = String(defaults.voiceSpeed ?? 1);
     $('channelTone').value = defaults.tone || 'clear, compelling, and authoritative';
     $('channelSubtitles').checked = defaults.subtitles !== false;
     syncChannelVisualFields(defaults.imageModel);
     $('channelAutomationEnabled').checked = channel.automation.enabled;
     $('channelAutoScheduleCalendar').checked = channel.automation.autoScheduleCalendar !== false;
-    $('channelCron').value = channel.automation.scheduleCron;
-    $('channelPublishCron').value = channel.automation.publishScheduleCron || '';
     $('channelTimezone').value = channel.automation.timezone;
+    syncSchedulePickerFromCron(channel.automation.scheduleCron, channel.automation.publishScheduleCron || '');
     $('channelApproval').value = channel.automation.approvalMode;
     $('channelQueuePriority').value = channel.automation.queuePriority || 'normal';
     $('channelMaxPending').value = channel.automation.maxPendingJobs || 2;
     $('channelAutoReplenish').checked = channel.automation.autoReplenishIdeas !== false;
     $('channelAutoPublish').checked = Boolean(channel.automation.autoPublish);
     $('channelPublishPrivacy').value = channel.automation.publishPrivacy || 'private';
+    if ($('channelStrategyMode')) $('channelStrategyMode').value = channel.automation.strategyMode || 'auto';
+    setFormatDays('shorts', channel.automation.shortsDays || []);
+    setFormatDays('landscape', channel.automation.landscapeDays || []);
   } else {
     $('formatLandscape').checked = true;
     $('formatShorts').checked = true;
@@ -906,15 +1345,17 @@ function openChannelDialog(channel = null) {
     $('shortMax').value = 60;
     $('landscapeMin').value = 120;
     $('landscapeMax').value = 600;
-    $('channelCron').value = '0 12 * * *';
-    $('channelPublishCron').value = '';
     $('channelTimezone').value = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    syncSchedulePickerFromCron('0 12 * * *', '');
     $('channelQueuePriority').value = 'normal';
     $('channelMaxPending').value = 2;
     $('channelAutoScheduleCalendar').checked = true;
     $('channelAutoReplenish').checked = true;
     $('channelAutoPublish').checked = false;
     $('channelPublishPrivacy').value = 'private';
+    if ($('channelStrategyMode')) $('channelStrategyMode').value = 'auto';
+    setFormatDays('shorts', []);
+    setFormatDays('landscape', []);
     $('channelImageSource').value = 'stock';
     $('channelImageStyle').value = 'cinematic_documentary';
     $('channelImageQuality').value = 'medium';
@@ -922,6 +1363,7 @@ function openChannelDialog(channel = null) {
     $('channelContentType').value = 'auto';
     if ($('channelLanguage')) $('channelLanguage').value = 'en';
     $('channelVoice').value = 'auto';
+    if ($('channelVoiceSpeed')) $('channelVoiceSpeed').value = '1';
     $('channelSubtitles').checked = true;
     syncChannelVisualFields();
   }
@@ -982,6 +1424,7 @@ async function createChannel(event) {
       },
       contentType: $('channelContentType').value,
       voice: $('channelVoice').value,
+      voiceSpeed: Number($('channelVoiceSpeed')?.value || 1),
       tone: $('channelTone').value,
       subtitles: $('channelSubtitles').checked,
       imageSource,
@@ -1003,13 +1446,16 @@ async function createChannel(event) {
       autoReplenishIdeas: $('channelAutoReplenish').checked,
       autoPublish: state.publishingEnabled ? $('channelAutoPublish').checked : false,
       publishPrivacy: $('channelPublishPrivacy').value,
+      strategyMode: $('channelStrategyMode')?.value || 'auto',
+      shortsDays: getFormatDays('shorts'),
+      landscapeDays: getFormatDays('landscape'),
     },
   };
   try {
     const editing = state.editingChannelId;
     const channel = await api(editing ? `/v1/channels/${editing}` : '/v1/channels', { method: editing ? 'PATCH' : 'POST', body: JSON.stringify(body) });
     $('channelDialog').close();
-    event.currentTarget.reset();
+    $('channelForm')?.reset();
     state.editingChannelId = null;
     state.selectedChannelId = channel.id;
     toast(editing ? 'Channel updated' : 'Channel created');
@@ -1170,9 +1616,61 @@ async function channelAction(button) {
 }
 
 function openIdeaEditDialog(channelId, ideaId) {
-  const idea = state.ideas.find((item) => item.id === ideaId) || state.calendarItems.find((item) => item.id === ideaId);
+  const idea = state.calendarItems.find((item) => item.id === ideaId) || state.ideas.find((item) => item.id === ideaId);
   if (!idea) return;
-  state.editingIdea = { channelId: channelId || idea.channelId, ideaId: idea.id, status: idea.status };
+  const channel = state.channels.find((c) => c.id === (channelId || idea.channelId));
+  state.editingIdea = {
+    channelId: channelId || idea.channelId,
+    ideaId: idea.id,
+    status: idea.status,
+    videoId: idea.videoId || null,
+    youtubeConnected: Boolean(idea.youtubeConnected || channel?.youtube?.connected),
+    youtubeVideoId: idea.youtubeVideoId || null,
+  };
+  if ($('ideaEditHeading')) $('ideaEditHeading').textContent = idea.youtubeTitle || idea.title || 'Video & Schedule';
+
+  const mediaBox = $('ideaInspectorMedia');
+  if (mediaBox) {
+    const hasCompletedMedia = Boolean(idea.videoId) && (Boolean(idea.hasThumbnail) || idea.video?.status === 'completed' || ['ready', 'published', 'publish_failed'].includes(idea.status));
+    const showMedia = Boolean(hasCompletedMedia || idea.youtubeTitle || idea.youtubeDescription);
+    mediaBox.hidden = !showMedia;
+    const previewBox = $('ideaInspectorThumb')?.closest('.inspector-preview-box');
+    if (previewBox) previewBox.hidden = !hasCompletedMedia;
+    if (hasCompletedMedia) {
+      const thumbImg = $('ideaInspectorThumb');
+      const vidEl = $('ideaInspectorVideo');
+      if (thumbImg) {
+        thumbImg.onerror = () => { thumbImg.hidden = true; };
+        thumbImg.src = `/v1/videos/${encodeURIComponent(idea.videoId)}/thumbnail`;
+        thumbImg.hidden = false;
+      }
+      if (vidEl) {
+        vidEl.pause();
+        vidEl.src = `/v1/videos/${encodeURIComponent(idea.videoId)}/download`;
+        vidEl.hidden = true;
+      }
+      if ($('ideaInspectorShowThumb')) $('ideaInspectorShowThumb').classList.add('active');
+      if ($('ideaInspectorShowVideo')) $('ideaInspectorShowVideo').classList.remove('active');
+    } else if ($('ideaInspectorVideo')) {
+      $('ideaInspectorVideo').pause();
+      $('ideaInspectorVideo').removeAttribute('src');
+    }
+    const ytTitle = idea.youtubeTitle || idea.title || '';
+    const ytDesc = idea.youtubeDescription || `${idea.spokenHook || ''}\n\n${idea.narrativeArc || ''}`.trim();
+    if ($('ideaInspectorYtTitle')) $('ideaInspectorYtTitle').textContent = ytTitle;
+    if ($('ideaInspectorYtDesc')) $('ideaInspectorYtDesc').value = ytDesc;
+    if ($('ideaInspectorDest')) {
+      const ytCh = idea.youtubeChannelTitle || channel?.youtube?.channelTitle || (state.editingIdea.youtubeConnected ? 'Connected YouTube Channel' : 'YouTube not connected');
+      const privacy = idea.publishPrivacy || channel?.automation?.publishPrivacy || 'private';
+      const slotText = idea.publishAt ? dateLabel(idea.publishAt) : 'Not scheduled yet (Unscheduled)';
+      $('ideaInspectorDest').innerHTML = [
+        `<div><strong>Channel:</strong> ${escapeHtml(idea.channelName || channel?.name || '')} → <strong>${escapeHtml(ytCh)}</strong></div>`,
+        `<div><strong>Visibility:</strong> ${escapeHtml(label(privacy))} · <strong>Format:</strong> ${escapeHtml(idea.format || 'landscape')}</div>`,
+        `<div><strong>Scheduled slot:</strong> ${escapeHtml(slotText)} (${escapeHtml(idea.timezone || channel?.automation?.timezone || 'UTC')})</div>`,
+      ].join('');
+    }
+  }
+
   const lockedPackaging = !['draft', 'approved', 'failed'].includes(idea.status);
   $('editIdeaTitle').value = idea.title || '';
   $('editIdeaTitle').disabled = lockedPackaging;
@@ -1183,8 +1681,70 @@ function openIdeaEditDialog(channelId, ideaId) {
   $('editIdeaPublishAt').value = toLocalDateTimeInput(idea.publishAt);
   $('editIdeaStatus').value = ['draft', 'approved', 'rejected'].includes(idea.status) ? idea.status : 'approved';
   $('editIdeaStatus').disabled = lockedPackaging;
-  $('ideaEditError').textContent = lockedPackaging ? 'Packaging fields are locked after production starts, but you can still update the Calendar date & time.' : '';
+  if ($('ideaEditYoutubeRow')) {
+    const canPublish = state.publishingEnabled && state.editingIdea.youtubeConnected && Boolean(idea.videoId) && ['ready', 'publish_failed', 'published'].includes(idea.status);
+    const canProduce = ['draft', 'approved', 'failed'].includes(idea.status);
+    $('ideaEditYoutubeRow').hidden = !canPublish && !idea.youtubeVideoId && !canProduce;
+    if ($('ideaEditYoutubeLink')) {
+      $('ideaEditYoutubeLink').hidden = !idea.youtubeVideoId;
+      if (idea.youtubeVideoId) {
+        $('ideaEditYoutubeLink').href = `https://www.youtube.com/watch?v=${encodeURIComponent(idea.youtubeVideoId)}`;
+        $('ideaEditYoutubeLink').textContent = `Watch on YouTube (${idea.youtubeVideoId}) ↗`;
+      }
+    }
+    if ($('ideaEditPostNowBtn')) {
+      $('ideaEditPostNowBtn').hidden = !canPublish;
+      $('ideaEditPostNowBtn').textContent = idea.status === 'published' ? 'Repost Now (Immediate)' : 'Post Now (Immediate)';
+    }
+    if ($('ideaEditPublishBtn')) {
+      $('ideaEditPublishBtn').hidden = !canPublish;
+      $('ideaEditPublishBtn').textContent = idea.status === 'published' ? 'Repost with Selected Schedule' : 'Publish with Selected Schedule';
+    }
+    if ($('ideaEditProduceBtn')) $('ideaEditProduceBtn').hidden = !canProduce;
+  }
+  $('ideaEditError').textContent = lockedPackaging ? 'Packaging fields are locked after production starts, but you can preview, Post Now, reschedule, or repost.' : '';
   $('ideaEditDialog').showModal();
+}
+
+function applyQuickReschedulePreset(preset) {
+  const input = $('editIdeaPublishAt');
+  if (!input) return;
+  if (preset === 'clear') { input.value = ''; return; }
+  const base = input.value ? new Date(input.value) : new Date();
+  const target = Number.isNaN(base.getTime()) ? new Date() : new Date(base.getTime());
+  if (preset === 'tomorrow12') {
+    const now = new Date();
+    target.setFullYear(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    target.setHours(12, 0, 0, 0);
+  } else if (preset === 'plus1d') {
+    target.setDate(target.getDate() + 1);
+  } else if (preset === 'plus3d') {
+    target.setDate(target.getDate() + 3);
+  } else if (preset === 'plus7d') {
+    target.setDate(target.getDate() + 7);
+  }
+  input.value = toLocalDateTimeInput(target.toISOString());
+}
+
+async function publishOrRepostFromDialog() {
+  if (!state.editingIdea) return;
+  const { channelId, ideaId, status } = state.editingIdea;
+  const isRepost = status === 'published';
+  if (isRepost && !confirm('Upload a fresh copy of this video to YouTube with the selected schedule?')) return;
+  const publishValue = $('editIdeaPublishAt').value;
+  const publishAt = publishValue ? new Date(publishValue).toISOString() : null;
+  try {
+    await api(`/v1/channels/${channelId}/ideas/${ideaId}/publish`, {
+      method: 'POST',
+      body: JSON.stringify({ repost: isRepost, publishAt }),
+    });
+    $('ideaEditDialog').close();
+    state.editingIdea = null;
+    toast(isRepost ? 'Repost queued to YouTube' : 'YouTube upload queued');
+    await Promise.all([loadCalendar(), loadAlerts(), loadIdeas()]);
+  } catch (error) {
+    $('ideaEditError').textContent = error.message;
+  }
 }
 
 async function saveIdeaEdit(event) {
@@ -1351,7 +1911,7 @@ async function saveAdminUser(event) {
   $('adminUserError').textContent = '';
   try {
     await api('/auth/users', { method: 'POST', body: JSON.stringify({ email: $('adminUserEmail').value, password: $('adminUserPassword').value }) });
-    event.currentTarget.reset();
+    $('adminUserForm')?.reset();
     toast('Administrator saved');
     await loadAdminUsers();
   } catch (error) { $('adminUserError').textContent = error.message; }
@@ -1384,15 +1944,36 @@ document.addEventListener('click', (event) => {
   const calEdit = event.target.closest('[data-calendar-edit]');
   const calProduce = event.target.closest('[data-calendar-produce]');
   const calPublish = event.target.closest('[data-calendar-publish]');
+  const calRepost = event.target.closest('[data-calendar-repost]');
+  const calPostNow = event.target.closest('[data-calendar-post-now]');
   const calViewBtn = event.target.closest('[data-calendar-view]');
+  const reschedulePresetBtn = event.target.closest('[data-reschedule-preset]');
+  const weekdayPill = event.target.closest('#channelScheduleWeekdays .weekday-pill');
+  const formatDayPill = event.target.closest('[data-format-day]');
   const alertFilterBtn = event.target.closest('[data-alert-filter]');
   const alertActionBtn = event.target.closest('[data-alert-action]');
 
+  if (formatDayPill) {
+    formatDayPill.classList.toggle('active');
+    if ($('channelStrategyMode')) $('channelStrategyMode').value = 'manual';
+    return;
+  }
+
+  if (calPostNow) {
+    event.stopPropagation();
+    void postCalendarItemNow(calPostNow.dataset.channel, calPostNow.dataset.calendarPostNow);
+    return;
+  }
   if (video) void videoAction(video);
   if (channel) void channelAction(channel);
   if (idea) void ideaAction(idea);
   if (admin) void deleteAdminUser(admin);
   if (calEdit) openIdeaEditDialog(calEdit.dataset.channel, calEdit.dataset.calendarEdit);
+  if (reschedulePresetBtn) applyQuickReschedulePreset(reschedulePresetBtn.dataset.reschedulePreset);
+  if (weekdayPill) {
+    weekdayPill.classList.toggle('active');
+    syncCronFromSchedulePicker();
+  }
   if (calProduce) {
     void api(`/v1/channels/${calProduce.dataset.channel}/ideas/${calProduce.dataset.calendarProduce}/produce`, { method: 'POST', body: '{}' })
       .then(() => { toast('Production queued'); return Promise.all([loadCalendar(), loadVideos()]); })
@@ -1403,10 +1984,18 @@ document.addEventListener('click', (event) => {
       .then(() => { toast('YouTube upload queued'); return Promise.all([loadCalendar(), loadAlerts()]); })
       .catch(handleApiError);
   }
+  if (calRepost) {
+    if (confirm('Repost this video to YouTube as a fresh upload?')) {
+      void api(`/v1/channels/${calRepost.dataset.channel}/ideas/${calRepost.dataset.calendarRepost}/publish`, { method: 'POST', body: JSON.stringify({ repost: true }) })
+        .then(() => { toast('YouTube repost queued'); return Promise.all([loadCalendar(), loadAlerts()]); })
+        .catch(handleApiError);
+    }
+  }
   if (calViewBtn) {
     state.calendarView = calViewBtn.dataset.calendarView;
     document.querySelectorAll('[data-calendar-view]').forEach((el) => el.classList.toggle('active', el === calViewBtn));
     renderCalendar();
+renderScheduleOverview();
   }
   if (alertFilterBtn) {
     state.alertFilter = alertFilterBtn.dataset.alertFilter;
@@ -1437,15 +2026,147 @@ $('refreshPerformance').addEventListener('click', loadPerformance);
 $('csvImportForm').addEventListener('submit', importAnalyticsCsv);
 $('syncYoutubeAnalytics').addEventListener('click', syncYoutubeAnalytics);
 $('newChannel').addEventListener('click', () => openChannelDialog());
+$('rebalancePortfolioBtn')?.addEventListener('click', () => {
+  void api('/v1/channels/rebalance-strategy', { method: 'POST', body: '{}' })
+    .then((res) => {
+      toast(`Auto-strategy synced (${res.updatedCount || 0} channel${res.updatedCount === 1 ? '' : 's'} updated)`);
+      return Promise.all([loadChannels(), loadCalendar()]);
+    })
+    .catch(handleApiError);
+});
 $('brainstorm').addEventListener('click', () => brainstorm());
 $('refreshIdeas').addEventListener('click', loadIdeas);
 $('refreshVideos').addEventListener('click', loadVideos);
 $('refreshCalendar').addEventListener('click', loadCalendar);
+$('refreshScheduleBtn')?.addEventListener('click', loadScheduleOverview);
+$('scheduleRebalanceBtn')?.addEventListener('click', () => {
+  void api('/v1/channels/rebalance-strategy', { method: 'POST', body: '{}' })
+    .then((res) => {
+      toast(`Auto-strategy synced (${res.updatedCount || 0} updated)`);
+      return Promise.all([loadChannels(), loadCalendar(), loadScheduleOverview()]);
+    })
+    .catch(handleApiError);
+});
 $('refreshAlerts').addEventListener('click', loadAlerts);
-$('calendarPrevMonth').addEventListener('click', () => { state.calendarMonth = new Date(state.calendarMonth.getFullYear(), state.calendarMonth.getMonth() - 1, 1); renderCalendar(); });
-$('calendarNextMonth').addEventListener('click', () => { state.calendarMonth = new Date(state.calendarMonth.getFullYear(), state.calendarMonth.getMonth() + 1, 1); renderCalendar(); });
+$('calendarPrevMonth').addEventListener('click', () => {
+  if (state.calendarView === 'week') {
+    state.calendarWeekStart = new Date(state.calendarWeekStart.getFullYear(), state.calendarWeekStart.getMonth(), state.calendarWeekStart.getDate() - 7);
+  } else {
+    state.calendarMonth = new Date(state.calendarMonth.getFullYear(), state.calendarMonth.getMonth() - 1, 1);
+  }
+  renderCalendar();
+renderScheduleOverview();
+});
+$('calendarNextMonth').addEventListener('click', () => {
+  if (state.calendarView === 'week') {
+    state.calendarWeekStart = new Date(state.calendarWeekStart.getFullYear(), state.calendarWeekStart.getMonth(), state.calendarWeekStart.getDate() + 7);
+  } else {
+    state.calendarMonth = new Date(state.calendarMonth.getFullYear(), state.calendarMonth.getMonth() + 1, 1);
+  }
+  renderCalendar();
+renderScheduleOverview();
+});
+$('calendarTodayBtn')?.addEventListener('click', () => {
+  const now = new Date();
+  state.calendarMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+  state.calendarWeekStart = weekStart;
+  renderCalendar();
+renderScheduleOverview();
+});
 $('calendarChannelFilter').addEventListener('change', renderCalendar);
 $('calendarStatusFilter').addEventListener('change', renderCalendar);
+$('calendarFormatFilter')?.addEventListener('change', renderCalendar);
+$('calendarSearchInput')?.addEventListener('input', renderCalendar);
+$('ideaEditPostNowBtn')?.addEventListener('click', () => {
+  if (state.editingIdea) void postCalendarItemNow(state.editingIdea.channelId, state.editingIdea.ideaId);
+});
+$('ideaEditPublishBtn')?.addEventListener('click', () => void publishOrRepostFromDialog());
+$('ideaEditProduceBtn')?.addEventListener('click', () => {
+  if (!state.editingIdea) return;
+  const { channelId, ideaId } = state.editingIdea;
+  void api(`/v1/channels/${channelId}/ideas/${ideaId}/produce`, { method: 'POST', body: '{}' })
+    .then(() => { $('ideaEditDialog').close(); toast('Production queued'); return Promise.all([loadCalendar(), loadVideos()]); })
+    .catch((err) => { $('ideaEditError').textContent = err.message; });
+});
+$('ideaInspectorShowThumb')?.addEventListener('click', () => {
+  if ($('ideaInspectorThumb')) $('ideaInspectorThumb').hidden = false;
+  if ($('ideaInspectorVideo')) { $('ideaInspectorVideo').pause(); $('ideaInspectorVideo').hidden = true; }
+  $('ideaInspectorShowThumb').classList.add('active');
+  $('ideaInspectorShowVideo')?.classList.remove('active');
+});
+$('ideaInspectorShowVideo')?.addEventListener('click', () => {
+  if ($('ideaInspectorThumb')) $('ideaInspectorThumb').hidden = true;
+  if ($('ideaInspectorVideo')) { $('ideaInspectorVideo').hidden = false; }
+  $('ideaInspectorShowVideo').classList.add('active');
+  $('ideaInspectorShowThumb')?.classList.remove('active');
+});
+$('ideaEditDownloadBtn')?.addEventListener('click', () => {
+  if (state.editingIdea?.videoId) location.href = `/v1/videos/${encodeURIComponent(state.editingIdea.videoId)}/download`;
+});
+$('copyYtTitleBtn')?.addEventListener('click', () => {
+  const txt = $('ideaInspectorYtTitle')?.textContent || '';
+  if (txt) navigator.clipboard?.writeText(txt).then(() => toast('YouTube title copied'));
+});
+$('copyYtDescBtn')?.addEventListener('click', () => {
+  const txt = $('ideaInspectorYtDesc')?.value || '';
+  if (txt) navigator.clipboard?.writeText(txt).then(() => toast('YouTube description copied'));
+});
+$('ideaEditDialog')?.addEventListener('close', () => {
+  if ($('ideaInspectorVideo')) $('ideaInspectorVideo').pause();
+});
+
+// HTML5 Drag & Drop rescheduling on Month / Week grids & Unscheduled tray
+let draggedCalendarItem = null;
+const attachCalendarDragDrop = (rootEl) => {
+  if (!rootEl) return;
+  rootEl.addEventListener('dragstart', (event) => {
+    const card = event.target.closest('[data-drag-idea]');
+    if (!card) return;
+    draggedCalendarItem = { ideaId: card.dataset.dragIdea, channelId: card.dataset.dragChannel };
+    card.classList.add('dragging');
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', card.dataset.dragIdea);
+    }
+  });
+  rootEl.addEventListener('dragend', () => {
+    document.querySelectorAll('.calendar-card.dragging').forEach((el) => el.classList.remove('dragging'));
+    document.querySelectorAll('.calendar-cell.drag-over').forEach((el) => el.classList.remove('drag-over'));
+    draggedCalendarItem = null;
+  });
+  rootEl.addEventListener('dragover', (event) => {
+    const cell = event.target.closest('.calendar-cell[data-calendar-date], #calendarUnscheduledTray');
+    if (!cell || !draggedCalendarItem) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    if (cell.classList.contains('calendar-cell')) cell.classList.add('drag-over');
+  });
+  rootEl.addEventListener('dragleave', (event) => {
+    const cell = event.target.closest('.calendar-cell[data-calendar-date]');
+    if (cell && !cell.contains(event.relatedTarget)) cell.classList.remove('drag-over');
+  });
+  rootEl.addEventListener('drop', (event) => {
+    const cell = event.target.closest('.calendar-cell[data-calendar-date], #calendarUnscheduledTray');
+    if (!cell || !draggedCalendarItem) return;
+    event.preventDefault();
+    cell.classList.remove('drag-over');
+    const targetDate = cell.dataset?.calendarDate || null;
+    const { channelId, ideaId } = draggedCalendarItem;
+    draggedCalendarItem = null;
+    void rescheduleCalendarItemToDate(channelId, ideaId, targetDate);
+  });
+};
+attachCalendarDragDrop($('calendarContainer'));
+attachCalendarDragDrop($('calendarUnscheduledTray'));
+$('channelScheduleFreq')?.addEventListener('change', syncCronFromSchedulePicker);
+$('channelScheduleTime')?.addEventListener('input', syncCronFromSchedulePicker);
+$('channelScheduleDate')?.addEventListener('input', syncCronFromSchedulePicker);
+$('channelCron')?.addEventListener('input', updateScheduleSummary);
+$('channelPublishMode')?.addEventListener('change', syncPublishCronFromPicker);
+$('channelPublishTime')?.addEventListener('input', syncPublishCronFromPicker);
+$('channelPublishCron')?.addEventListener('input', updateScheduleSummary);
+$('channelTimezone')?.addEventListener('input', updateScheduleSummary);
 $('selectAllVideos').addEventListener('click', () => { state.videos.forEach((v) => state.selectedVideos.add(v.id)); renderVideos(); });
 $('selectFailedVideos').addEventListener('click', () => { state.selectedVideos.clear(); state.videos.filter((v) => v.status === 'failed' || v.status === 'cancelled').forEach((v) => state.selectedVideos.add(v.id)); renderVideos(); });
 $('bulkSelectCompleted').addEventListener('click', () => { state.videos.filter((v) => v.status === 'completed').forEach((v) => state.selectedVideos.add(v.id)); renderVideos(); });
@@ -1487,6 +2208,7 @@ renderVideos();
 renderChannels();
 renderIdeas();
 renderCalendar();
+renderScheduleOverview();
 renderAlerts();
 renderPerformance();
 renderPerformanceSummary();
@@ -1508,6 +2230,7 @@ state.poll = setInterval(() => {
       void singleRequest('video-summary', loadVideoSummary);
       void singleRequest('alerts', loadAlerts);
       void singleRequest('calendar', loadCalendar);
+      void singleRequest('schedule', loadScheduleOverview);
     }
   }
   if (state.selectedChannelId && state.ideas.some((idea) => ['queued', 'producing'].includes(idea.status))) void singleRequest('ideas', loadIdeas);

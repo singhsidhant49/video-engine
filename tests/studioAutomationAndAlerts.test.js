@@ -485,10 +485,10 @@ test('Hindi pipeline support preserves Devanagari scripts, voices, alignment, an
   assert.equal(narrationCompletenessIssues(trimmedHindi.scenes).length, 0);
   assert.equal(trimmedHindi.scenes[1].narration.startsWith('आपकी अपनी हालत'), true);
 
-  // Hindi landscape profile uses calibrated faster particle word rate & detects filler across later scenes
+  // Hindi landscape profile uses natural 1.0x speed and calibrated particle word rate
   const hiNarrationProfile = resolveNarrationProfile({ contentType: 'psychology', format: 'landscape', language: 'hi' });
   assert.ok(hiNarrationProfile.speechRateWps >= 2.55);
-  assert.equal(hiNarrationProfile.speed, 0.94);
+  assert.equal(hiNarrationProfile.speed, 1.0);
 
   // Everyday Hindi simplification removes academic Sanskritized words cleanly
   assert.equal(

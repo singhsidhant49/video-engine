@@ -25,7 +25,8 @@ export const ThumbnailComposition = ({ packageData, conceptIndex = 0 }) => {
   const textRight = !isVertical && concept.layout === 'text_right_subject_left';
   const noText = concept.textMode === 'none';
   const overlayText = String(concept.thumbnailText || concept.overlayText || '').trim();
-  const fallbackText = String(concept.primarySubject || concept.mainSubject || packageData?.title || '').split(/\s+/).slice(0, 4).join(' ');
+  const titleHead = String(packageData?.title || '').split('|')[0]?.trim() || '';
+  const fallbackText = titleHead || String(concept.primarySubject || concept.mainSubject || '').trim();
   const copy = overlayText || fallbackText;
   const hasIndic = /[\u0900-\u0D7F]/.test(copy);
   const textLines = noText ? [] : splitThumbnailTextLines(copy, { maxLines: 3, maxWords: 8 });

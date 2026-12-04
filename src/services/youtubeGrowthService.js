@@ -150,13 +150,21 @@ function titleSimilarity(left, right) {
 
 export function scoreTitle(title) {
   const value = String(title || '').trim();
+  const isBilingualHindi = /[\u0900-\u097F]/.test(value) && /[A-Za-z]{2,}/.test(value);
   let score = 48;
-  if (value.length >= 28 && value.length <= 50) score += 24;
-  else if (value.length <= 60) score += 13;
-  else if (value.length > 70) score -= 18;
-  score += Math.min(18, ((value.match(POWER) || []).length + (value.match(POWER_HINDI) || []).length) * 7);
+  if (isBilingualHindi) {
+    if (value.length >= 34 && value.length <= 88) score += 24;
+    else if (value.length <= 96) score += 14;
+    else score -= 14;
+    score += 6; // Dual-script Hindi + English searchability boost
+  } else {
+    if (value.length >= 28 && value.length <= 58) score += 24;
+    else if (value.length <= 68) score += 14;
+    else if (value.length > 75) score -= 18;
+  }
+  score += Math.min(20, ((value.match(POWER) || []).length + (value.match(POWER_HINDI) || []).length) * 7);
   if (/\d/.test(value)) score += 5;
-  if (/[:?!]/.test(value)) score += 4;
+  if (/[:?!|—]/.test(value)) score += 5;
   if (WEAK.test(value)) score -= 28;
   return Math.max(1, Math.min(100, Math.round(score)));
 }
@@ -390,8 +398,15 @@ function buildThumbnailCandidates(item, selectedConcept, fallbackVariant, { isHi
     ?? supplied.find((candidate) => typeof candidate === 'object' && candidate?.overlayText)?.overlayText
     ?? '').trim();
   const hindi = isHindi || /[\u0900-\u097F]/.test(`${item.title || ''} ${item.spokenHook || ''} ${selectedOverlayText}`);
-  const hindiHookCue = String(item.spokenHook || item.whyThisIdea || '').split(/[।?!.,]+/)[0]?.trim().split(/\s+/).slice(0, 4).join(' ') || '';
-  const englishHookCue = String(item.spokenHook || item.whyThisIdea || '').split(/[.?!,]+/)[0]?.trim().split(/\s+/).slice(0, 4).join(' ').toUpperCase() || '';
+  const firstClause = (text) => String(text || '').split(/[।?!.,]+/)[0]?.trim() || '';
+  const rawHindiClause = firstClause(item.spokenHook || item.whyThisIdea);
+  const hindiHookCue = rawHindiClause && rawHindiClause.split(/\s+/).length <= 6 && rawHindiClause.length <= 42
+    ? rawHindiClause
+    : 'यही एक गलती सब बदल देती है';
+  const rawEnClause = firstClause(item.spokenHook || item.whyThisIdea);
+  const englishHookCue = rawEnClause && rawEnClause.split(/\s+/).length <= 5 && rawEnClause.length <= 36
+    ? rawEnClause.toUpperCase()
+    : 'THIS CHANGES EVERYTHING';
   const tailoredFallbacks = item.meditationChannel ? [
     {
       concept: `One calm subject in a natural breathing posture, soft warm rim light, relaxed eyes, deep uncluttered negative space`,
@@ -876,11 +891,11 @@ MEDITATION & SANCTUARY CHANNEL RULES:
 - Thumbnail concepts must feel serene, restorative, and warm: peaceful landscape, twilight horizon, quiet reflection, or calm human silhouette with generous negative space and 2-3 gentle words (or serene calm affirmation like "I AM AT PEACE", "BREATHE & REST", "PEACEFUL SLEEP"). Never use shock faces, clenched stress, or warning red styling.
 ` : '';
     const hindiRules = isHindiChannel ? `
-HINDI CHANNEL LANGUAGE RULES:
-- Write title, titleCandidates[].text, spokenHook, narrativeArc, primaryKeyword, whyThisIdea, and thumbnailCandidates[].overlayText (2-4 punchy natural Hindi words) in simple everyday conversational Hindi (आम बोलचाल की आसान हिंदी, Devanagari script only).
-- NEVER leave English A-Z words in a Hindi title or primaryKeyword (e.g., NEVER write "cognitive biases की..." or "emotional control"—write everything cleanly in Devanagari like "दिमाग के ये भ्रम..." or "इमोशनल कंट्रोल").
+HINDI CHANNEL LANGUAGE & BILINGUAL SEO RULES:
+- For YOUTUBE TITLES ("title" and "titleCandidates[].text"): write in BILINGUAL HINDI + ENGLISH for maximum reach and searchability (e.g., "<Punchy Everyday Hindi Curiosity Hook> | <2-4 Word English Search Keyword>" like "इमोशनल समझ में लोग यह गलती क्यों करते हैं? | Emotional Intelligence"). Keep the total title <= 90 characters and place the strongest hook in the first 45 characters.
+- For SPOKEN NARRATION & SCRIPTS ("spokenHook", "narrativeArc", "whyThisIdea"): write strictly in simple everyday conversational Hindi (आम बोलचाल की आसान हिंदी, Devanagari script only — write English loanwords phonetically like मोटिवेशन, रूटीन, इमोशनल कंट्रोल so TTS sounds 100% natural with ZERO Latin letters in speech).
+- For "thumbnailCandidates[].overlayText": write a 100% grammatically complete, punchy 3-6 word Hindi curiosity question or bold claim (NEVER truncated mid-sentence, NEVER empty "" on non-meditation thumbnails) that complements the title without repeating it.
 - NEVER use heavy Sanskritized bookish words ("संज्ञानात्मक पूर्वाग्रह", "पूर्वाग्रह", "जागरूकता", "निष्कर्ष", "हानि"); use everyday words ("दिमाग का भ्रम", "पुरानी सोच", "समझ", "नुकसान").
-- NEVER put an empty overlayText ("") on non-meditation Hindi thumbnails; always write 2-4 curiosity words that complement the title without repeating words already in the title.
 - Keep thumbnailConcept and thumbnailCandidates[].concept in concise ENGLISH visual scene descriptions (subjects, objects, facial emotion, lighting) so image generation models render accurate scenes.
 ` : '';
     const prompt = `Create ${bounded} distinct YouTube video ideas as a JSON array using the Claude-YouTube ideation framework.
@@ -914,7 +929,7 @@ IDEATION RULES:
 - Treat competitor names only as research targets and differentiation context; never copy titles, scripts, branding, or unverified claims.
 - Rank each idea across audience demand, click potential, production feasibility, and niche fit. compositeScore is their integer total from 4-40.
 - Choose format and exact duration independently for each topic. Use the shortest duration that completely delivers the promise; never pad.
-- Title and thumbnail must split information instead of repeating one another. Thumbnail overlayText MUST be 2–5 punchy curiosity words (e.g. "YOUR BRAIN WON'T STOP", "THEY'RE LOSING INTEREST"), NEVER generic slogans like "WHY?", "BEFORE AFTER", "WATCH THIS", or "EVERY NIGHT", paired with one expressive visual subject and strong dark/subject contrast readable on a phone screen. Keep the title's main promise within the first 45 characters.
+- Title & Thumbnail Packaging (TOP-CHANNEL CTR STANDARD): Model titles after viral top YouTube creators (Veritasium, Johnny Harris, Ali Abdaal, Dhruv Rathee, Think School): open an irresistible curiosity gap, highlight a hidden mechanism, counter-intuitive mistake, or high personal stakes, and keep the core hook inside the first 45 characters. NEVER write boring academic titles ("An Overview of...", "Understanding...", "The Truth About..."). Title and thumbnail must split information instead of repeating one another. Thumbnail overlayText MUST be a 100% GRAMMATICALLY COMPLETE, punchy 2–5 word hook (3–6 words in Hindi, e.g. "YOUR BRAIN WON'T STOP", "THEY'RE LOSING INTEREST"), NEVER generic slogans ("WHY?", "BEFORE AFTER", "WATCH THIS") or cut-off sentence fragments, paired with one expressive visual subject and strong dark/subject contrast readable on a phone screen.
 - A Short needs a 1-3 second scroll stop and frequent resets; landscape needs Grab 0-5s, Promise 5-15s, Stakes 15-30s, meaningful developments, and a final payoff.
 - Do not fabricate search volume, trends, competitor findings, RPM, facts, or sources. When live research is unavailable, use tier estimates and set evidenceSource to the channel inputs used.
 - Use first-party performance only at its stated confidence level. Prefer repeatable viewer needs and packaging patterns, not copies of past titles. Never treat insufficient or directional evidence as a proven causal winner.

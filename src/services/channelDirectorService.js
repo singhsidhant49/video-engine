@@ -35,7 +35,7 @@ export class ChannelDirectorService {
     return ideas;
   }
 
-  buildVideoRequest(channel, rawIdea) {
+  buildVideoRequest(channel, rawIdea, { performanceSummary = null } = {}) {
     const d = channel.productionDefaults;
     const meditation = isMeditationChannel(channel);
     const isHindi = normalizeLanguageCode(channel.language) === 'hi';
@@ -68,6 +68,17 @@ SCRIPT CONTRACT:
     const sessionArchitecture = meditation
       ? 'designed as a calm, authentic guided meditation, sleep journey, breathwork, or affirmation practice.'
       : 'using a retention-engineered Claude-YouTube structure.';
+    const bestFormatEntry = Object.entries(performanceSummary?.formats || {})
+      .sort((a, b) => Number(b[1]?.weightedAverageViewedPercentage || 0) - Number(a[1]?.weightedAverageViewedPercentage || 0))[0];
+    const formatRetention = bestFormatEntry?.[1]?.weightedAverageViewedPercentage;
+    const formatCtr = bestFormatEntry?.[1]?.weightedCtr;
+    const analyticsGuidance = !meditation && performanceSummary?.sampleSize >= 2
+      ? `\nCHANNEL ANALYTICS FEEDBACK (${performanceSummary.sampleSize} measured videos):` +
+        (formatRetention != null ? `\n- Current channel average retention: ${Number(formatRetention).toFixed(1)}%${Number(formatRetention) < 50 ? ' — tighten the 0-5s hook, cut filler, and add faster pattern interrupts every 15-20s to lift retention.' : ' — maintain this strong pacing and early payoff.'}` : '') +
+        (formatCtr != null ? `\n- Current channel average CTR: ${Number(formatCtr).toFixed(1)}%${Number(formatCtr) < 4.5 ? ' — make the opening 5 seconds prove the title curiosity promise immediately.' : ''}` : '') +
+        (performanceSummary.winningTitleAngle ? `\n- Best-performing title angle on this channel: ${performanceSummary.winningTitleAngle}` : '') +
+        (performanceSummary.winningHookFormula ? `\n- Best-performing hook style: ${performanceSummary.winningHookFormula}` : '')
+      : '';
     const prompt = `Create a complete, publishable ${idea.format === 'shorts' ? 'YouTube Short' : 'landscape YouTube video'} titled "${idea.title}" ${sessionArchitecture}
 Channel language: ${isHindi ? 'Hindi (hi) — write spoken narration, title, and on-screen text in simple everyday conversational Hindi (Devanagari script only; avoid heavy Sanskritized words; write any English loanwords phonetically in Devanagari like मोटिवेशन or रूटीन with ZERO English A-Z words in narration), while keeping visual search queries in English.' : channel.language || 'en'}
 Primary keyword: ${idea.primaryKeyword}
@@ -80,7 +91,7 @@ Target audience: ${isHindi ? 'Hindi-speaking YouTube viewers interested in pract
 Target duration: ${idea.durationSeconds} seconds. Rationale: ${idea.durationRationale}
 Thumbnail promise: ${idea.thumbnailConcept}
 Why this idea: ${idea.whyThisIdea}
-Evidence basis: ${idea.evidenceSource}
+Evidence basis: ${idea.evidenceSource}${analyticsGuidance}
 ${scriptContract}`;
     const creative = {
       contentType: meditation ? 'meditation' : d.contentType, tone: d.tone, audience: channel.targetAudience, pacing: 'auto',
@@ -96,6 +107,7 @@ ${scriptContract}`;
     }
     const audio = {};
     if (d.voice && d.voice !== 'auto') audio.voice = d.voice;
+    if (d.voiceSpeed != null && Number.isFinite(Number(d.voiceSpeed))) audio.speed = Number(d.voiceSpeed);
     if (d.music && d.music !== 'auto') audio.music = d.music;
     return {
       prompt, profileId: channel.id, niche: channel.niche,
@@ -125,9 +137,9 @@ ${scriptContract}`;
     if (!['draft', 'approved', 'failed'].includes(idea.status)) throw Object.assign(new Error(`Idea cannot be produced while ${idea.status}`), { status: 409, code: 'IDEA_NOT_PRODUCIBLE' });
     const existingHistory = typeof this.store.listIdeas === 'function' ? await this.store.listIdeas(ownerId, channelId) : [];
     const otherIdeas = existingHistory.filter((item) => item.id !== idea.id);
+    const performance = typeof this.store.listPerformance === 'function' ? await this.store.listPerformance(ownerId, channelId, { limit: 100 }) : [];
+    const performanceSummary = summarizeChannelPerformance(performance, existingHistory);
     if (!idea.packagingEdited && (idea.titleCandidates?.length || idea.thumbnailCandidates?.length)) {
-      const performance = typeof this.store.listPerformance === 'function' ? await this.store.listPerformance(ownerId, channelId, { limit: 100 }) : [];
-      const performanceSummary = summarizeChannelPerformance(performance, existingHistory);
       const isMeditation = isMeditationChannel(channel);
       idea = selectOptimalPackaging(idea, {
         performanceSummary,
@@ -153,7 +165,7 @@ ${scriptContract}`;
     if (idea.status === 'failed' && idea.videoId && typeof this.videoService.retry === 'function') {
       created = await this.videoService.retry(ownerId, idea.videoId);
     } else {
-      const request = CreateVideoRequestSchema.parse(this.buildVideoRequest(channel, idea));
+      const request = CreateVideoRequestSchema.parse(this.buildVideoRequest(channel, idea, { performanceSummary }));
       created = await this.videoService.create(ownerId, request, `channel:${channelId}:idea:${ideaId}`);
     }
     const updated = { ...idea, status: 'queued', videoId: created.job.id, error: null, updatedAt: now() };

@@ -10,22 +10,22 @@ const finitePositive = (value, fallback) => {
 
 export const CONTENT_TYPE_DEFAULT_SPEEDS = Object.freeze({
   meditation: 0.76,
-  audiobook: 0.82,
-  documentary: 0.96,
-  investigative: 0.94,
-  story: 0.93,
-  explainer: (format) => (format === 'shorts' ? 1.08 : 0.99),
-  educational: (format) => (format === 'shorts' ? 1.08 : 0.99),
-  tutorial: (format) => (format === 'shorts' ? 1.06 : 0.96),
-  motivational: (format) => (format === 'shorts' ? 1.10 : 1.03),
-  business: (format) => (format === 'shorts' ? 1.08 : 1.00),
-  finance: (format) => (format === 'shorts' ? 1.08 : 1.00),
-  psychology: (format) => (format === 'shorts' ? 1.06 : 0.98),
-  science: (format) => (format === 'shorts' ? 1.06 : 1.00),
-  technology: (format) => (format === 'shorts' ? 1.08 : 1.00),
-  tech: (format) => (format === 'shorts' ? 1.08 : 1.00),
-  mystery: (format) => (format === 'shorts' ? 1.04 : 0.94),
-  horror: (format) => (format === 'shorts' ? 1.02 : 0.92),
+  audiobook: 0.94,
+  documentary: 1.0,
+  investigative: 1.0,
+  story: 1.0,
+  explainer: 1.0,
+  educational: 1.0,
+  tutorial: 1.0,
+  motivational: 1.0,
+  business: 1.0,
+  finance: 1.0,
+  psychology: 1.0,
+  science: 1.0,
+  technology: 1.0,
+  tech: 1.0,
+  mystery: 1.0,
+  horror: 1.0,
 });
 
 export function isMeditationNarration({ topic = '', niche = '', contentType = '' } = {}) {
@@ -73,7 +73,7 @@ export function resolveNarrationProfile({
 } = {}) {
   const isHindi = String(language || 'en').trim().toLowerCase().startsWith('hi');
   const isShorts = format === 'shorts';
-  const defaultBaseSpeed = isShorts ? 1.15 : 1.02;
+  const defaultBaseSpeed = 1.0;
   const normalSpeed = finitePositive(baseSpeed, defaultBaseSpeed);
   const meditation = isMeditationNarration({ topic, niche, contentType });
 
@@ -102,24 +102,23 @@ export function resolveNarrationProfile({
   } else if (contentType && CONTENT_TYPE_DEFAULT_SPEEDS[contentType]) {
     id = contentType;
     const mapped = CONTENT_TYPE_DEFAULT_SPEEDS[contentType];
-    const baseTypeSpeed = typeof mapped === 'function' ? mapped(format) : mapped;
-    speed = isHindi ? Math.min(baseTypeSpeed, isShorts ? 0.98 : 0.94) : baseTypeSpeed;
-    minimumRepairSpeed = isShorts ? 0.85 : contentType === 'motivational' ? 0.78 : 0.70;
+    speed = typeof mapped === 'function' ? mapped(format) : mapped;
+    minimumRepairSpeed = isShorts ? 0.94 : 0.92;
   } else {
     id = 'standard';
-    speed = isHindi ? Math.min(normalSpeed, isShorts ? 0.98 : 0.94) : normalSpeed;
-    minimumRepairSpeed = isShorts ? 0.85 : 0.70;
+    speed = normalSpeed;
+    minimumRepairSpeed = isShorts ? 0.94 : 0.92;
   }
 
-  // Content-aware speech budgeting:
-  // - Shorts: 165-190 WPM (fast, energetic delivery)
-  // - Long-form/Landscape: 140-165 WPM (balanced, natural narration)
+  // Content-aware speech budgeting calibrated at natural 1.0x cadence:
+  // - Shorts: ~150-165 WPM (crisp, natural delivery without robotic rushing)
+  // - Long-form/Landscape: ~150-159 WPM (smooth, conversational narration)
   // - Meditation: ~70-75 WPM (effective rate accounting for intentional silence pauses)
   const speechRateWps = meditation
     ? (isShorts ? Number((2.10 * speed).toFixed(2)) : Number((1.55 * speed).toFixed(2)))
     : isShorts
-      ? Number(((isHindi ? 2.45 : 2.55) * speed).toFixed(2))
-      : Number(((isHindi ? 2.75 : 2.45) * speed).toFixed(2));
+      ? Number(((isHindi ? 2.50 : 2.75) * speed).toFixed(2))
+      : Number(((isHindi ? 2.65 : 2.50) * speed).toFixed(2));
 
   const targetLufs = meditation
     ? -18

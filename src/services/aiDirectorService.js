@@ -728,6 +728,32 @@ export function getGenreDirectingInstructions(contentType = 'explainer', format 
   const type = String(contentType || '').toLowerCase().trim();
   const isShorts = format === 'shorts' || type === 'shorts';
 
+  if (isShorts && (type === 'horror' || type === 'mystery')) {
+    return {
+      roleDescription: 'You are a master short-form horror and suspense storyteller (like top viral Hindi & English horror storytellers).',
+      structureGuidance: `- Cold Open Incident (0–4s): 1 scene (drop straight into a chilling moment in a real place with a concrete character; ZERO greetings, ZERO "today's story is about")\n` +
+        `- Character & Setting (4–14s): 1–2 scenes (who is there, the exact time/place, and the normal detail that feels slightly wrong)\n` +
+        `- Escalating Dread (14–38s): 3–4 scenes (connected step-by-step events with causal bridges — each clue or sound raises the danger)\n` +
+        `- The Terrifying Reveal / Twist (38–52s): 1–2 scenes (the shocking realization that recontextualizes everything)\n` +
+        `- Haunting Final Line (52–60s): 1 scene (one chilling final line that stays in the listener's head)\n`,
+      visualGuidance: `MANDATORY HORROR SHORTS VISUALS: Consistent protagonist, consistent haunted location, chiaroscuro shadows, flashlight/candlelight, rain-streaked windows, eerie silhouettes. Every scene must depict the exact spoken action of the story—never random unrelated stock clips.`,
+      toneGuidance: `Atmospheric, suspenseful, complete grammatical sentences with vivid sensory storytelling. Every scene flows seamlessly from the previous one as ONE continuous story—never disconnected facts or random commentary.`,
+    };
+  }
+
+  if (isShorts && (type === 'story' || type === 'audiobook')) {
+    return {
+      roleDescription: 'You are a master 60-second cinematic storyteller who crafts complete, emotionally gripping micro-stories.',
+      structureGuidance: `- Hook in Action (0–4s): 1 scene (a character facing an immediate turning point or dilemma; no greetings or narrator intro)\n` +
+        `- Character & Stakes (4–15s): 1–2 scenes (what the character wants and what they stand to lose)\n` +
+        `- Complication & Choice (15–38s): 3–4 scenes (rising obstacle, unexpected turn, decisive choice)\n` +
+        `- Climax & Payoff (38–52s): 1–2 scenes (the emotional peak and consequence)\n` +
+        `- Resonant Ending (52–60s): 1 scene (complete, memorable resolution that ties back to the opening)\n`,
+      visualGuidance: `MANDATORY STORY SHORTS VISUALS: Keep the same protagonist appearance, wardrobe, and location across scenes. Show real human actions and reactions matching each spoken beat.`,
+      toneGuidance: `Natural, vivid, human storytelling prose. Every sentence connects causally to the next so the full 60 seconds forms ONE complete, meaningful story from start to finish.`,
+    };
+  }
+
   if (isShorts) {
     return {
       roleDescription: 'You are an elite YouTube Shorts director and scriptwriter specializing in viral, high-retention vertical storytelling.',
@@ -923,8 +949,9 @@ export async function generateDirectorPlan({
     : '';
   const isHindi = String(productionProfile?.language || 'en').toLowerCase().startsWith('hi');
   const languageDirective = isHindi
-    ? `\n\nLANGUAGE CONTRACT (SIMPLE SPOKEN HINDI — DEVANAGARI ONLY):\n` +
-      `- Write "title", "titleOptions", "hookCandidates", every scene's "narration", "emphasis", "text.kicker", "text.headline", and user-facing data labels in simple everyday conversational Hindi (आम बोलचाल की आसान हिंदी, Devanagari script).\n` +
+    ? `\n\nLANGUAGE CONTRACT (SIMPLE SPOKEN HINDI — DEVANAGARI FOR SPEECH, BILINGUAL HINDI+ENGLISH FOR YOUTUBE TITLES):\n` +
+      `- Write "title" and "titleOptions" in BILINGUAL HINDI + ENGLISH for maximum YouTube search & CTR: put a punchy everyday Hindi hook first, followed by " | " and a crisp 2-4 word English search phrase (e.g. "दिमाग बार-बार वही गलती क्यों करता है? | Brain Habits Psychology"), keeping the total title <= 90 characters.\n` +
+      `- Write "hookCandidates", every scene's "narration", "emphasis", "text.kicker", "text.headline", and user-facing data labels in simple everyday conversational Hindi (आम बोलचाल की आसान हिंदी, Devanagari script).\n` +
       `- SIMPLICITY RULE: Avoid heavy Sanskritized/bookish jargon (NEVER use complex textbook words like "स्वचालित प्रतिक्रिया", "सहानुभूति", "संवेदनशीलता", "व्यक्तित्व", "निष्कर्ष", "अभिविन्यास"). Choose simple everyday words anyone understands immediately ("अपने आप होना", "समझ", "आदत", "असर", "नतीजा", "आसान तरीका").\n` +
       `- PRONUNCIATION SAFETY: Write EVERY spoken word in Devanagari script — even common English loanwords (e.g., लिखें "मोटिवेशन", "रूटीन", "फोकस", "सिस्टम", "इमोशनल इंटेलिजेंस", "स्ट्रेस", "ब्रेन"). NEVER leave English Latin letters (A-Z) inside spoken "narration", avoid hyphens or em-dashes inside Hindi words, use natural commas (,), and complete every sentence cleanly with a finite verb ending in । or ?.\n` +
       `- Keep "visual", "imageQueries", "focus", "imagePrompt", and "entity.wikipedia" strictly in clear ENGLISH so stock media search and AI image generation match accurately.`
@@ -954,7 +981,7 @@ export async function generateDirectorPlan({
           (isAiWorkflow
             ? `Every beat will be rendered as an AI-generated image in the "${styleName}" style. Outline concrete visual scenes and character actions. Do not output charts or generic templates.\n`
             : `Every beat must use authentic real-world photography and video clips (kind: "subject" or "atmosphere"). Concrete physical queries are required for all scenes. Do not output charts, diagrams, or templates.\n`) +
-          `Generate three distinct spoken hook candidates before outlining: contradiction, consequence/stakes, and unresolved specific question. Each hook must be 8-28 words, name the concrete subject, open only one honest information gap, and use no unsupported exact claim. Also generate three accurate titleOptions using different angles; no generic "truth about" phrasing.\n` +
+          `Generate three distinct spoken hook candidates before outlining: contradiction, consequence/stakes, and unresolved specific question. Each hook must be 8-28 words, name the concrete subject, open only one honest information gap, and use no unsupported exact claim. Also generate a high-CTR viral YouTube "title" and 3 distinct "titleOptions" modeled after top channels (Veritasium / Johnny Harris / Dhruv Rathee / Ali Abdaal): use curiosity gaps, counter-intuitive stakes, or specific numbers, keep the main hook in the first 45 characters, and avoid boring "truth about" / "overview of" phrasing${isHindi ? ' (for Hindi, include both punchy Hindi AND English search keywords separated by " | ")' : ''}.\n` +
           `Return {"title": string, "titleOptions":[string,string,string], "hookCandidates":[{"narration":string}], "style": string, "brandColor": string|null, "beats": [{"beatIndex": number, "section": string, "contentBeat": string, "purpose": string, "coreIdea": string, "retentionFunction": string, "openQuestion": string|null, "answerToQuestion": string|null, "targetWords": number, "visualType": string, "visualProof": string, "changeReason": string}]}`,
       },
     ]);
@@ -977,6 +1004,7 @@ export async function generateDirectorPlan({
           (isAiWorkflow ? `- AI Image Prompts (Projection Sequence): In each scene object, author "imagePrompt": string (a provider-neutral, concrete scene prompt matching the ${styleName} style). Build a literal visual projection of that sentence's spoken action: specify visible subject, exact physical gesture, objects/props in hand, environment details, camera angle, and continuity traits. Never write generic location wallpapers or include text/captions.\n` : '') +
           (beatsContext ? `Follow this approved beat outline:\n${beatsContext}\n\n` : '') +
           `CRITICAL EDITORIAL RULE: Every word takes speaking time. Do not write filler. The sum of all scene narrations MUST be between ${budget.minWords} and ${budget.maxWords} words.\n` +
+          `COHERENCE & STORYTELLING GATE: Read all scene narrations together end-to-end before returning. They MUST read as ONE seamless, complete, gripping narrative with a clear beginning, middle, escalation, and satisfying ending—NEVER random disconnected sentences, generic advice, or meta-commentary ("in this video", "इस वीडियो में"). Every sentence must be 100% grammatically complete and natural to speak aloud.\n` +
           `FINAL QUALITY GATE: Before answering, silently revise once. The opening sentence must create concrete tension; every scene must add new information, consequence, mechanism, choice, or payoff; causal transitions must connect the beats; every opened question must close; visuals must show the exact spoken subject/action; recurring people and places must remain identical; remove repetition, generic hype, vague stock queries, unsupported precision, and meta-commentary.\n` +
           `Return the complete JSON plan object with "scenes": [...].`,
       },

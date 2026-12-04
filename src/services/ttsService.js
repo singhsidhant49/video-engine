@@ -269,13 +269,13 @@ export function splitTtsText(text, maxChars = TTS_CHUNK_CHARS) {
   return chunks.filter(Boolean);
 }
 
-function detectSpeechSampleBounds(samples, sampleRate = 24000, threshold = 0.008) {
+function detectSpeechSampleBounds(samples, sampleRate = 24000, threshold = 0.003) {
   if (!samples?.length) return { speechStartSec: 0, speechEndSec: 0, firstSample: 0, lastSample: 0 };
   let first = 0;
   while (first < samples.length && Math.abs(samples[first]) < threshold) first++;
   let last = samples.length - 1;
   while (last > first && Math.abs(samples[last]) < threshold) last--;
-  const padSamples = Math.round(sampleRate * 0.015);
+  const padSamples = Math.round(sampleRate * 0.045);
   first = Math.max(0, first - padSamples);
   last = Math.min(samples.length - 1, last + padSamples);
   return {
@@ -291,7 +291,7 @@ function trimEdgeSilenceAndFade(samples, sampleRate = 24000) {
   const { firstSample, lastSample } = detectSpeechSampleBounds(samples, sampleRate);
   if (lastSample <= firstSample) return { samples, trimmedStartSec: 0 };
   const sliced = new Float32Array(samples.subarray(firstSample, lastSample + 1));
-  const fadeSamples = Math.min(Math.floor(sliced.length / 4), Math.round(sampleRate * 0.006));
+  const fadeSamples = Math.min(Math.floor(sliced.length / 4), Math.round(sampleRate * 0.012));
   for (let i = 0; i < fadeSamples; i++) {
     const gain = 0.5 * (1 - Math.cos((Math.PI * i) / fadeSamples));
     sliced[i] *= gain;
@@ -407,7 +407,7 @@ export async function generateSpeech({
 }) {
   if (signal?.aborted) throw Object.assign(new Error('TTS generation cancelled'), { name: 'AbortError' });
   const effectiveSilenceMs = silenceMs != null ? silenceMs : (format === 'shorts' ? 220 : 500);
-  const effectiveGapMs = gapMs != null ? gapMs : (format === 'shorts' ? 200 : 280);
+  const effectiveGapMs = gapMs != null ? gapMs : (format === 'shorts' ? 240 : 340);
   const spokenText = normalizeTextForTts(text, { language });
 
   // Ensure target directory exists
@@ -416,7 +416,9 @@ export async function generateSpeech({
   const wavFile = outputFile.replace(/\.mp3$/i, '.wav');
   const segmentsSidecar = `${wavFile}.segments.json`;
   const wordsSidecar = `${wavFile}.words.json`;
-  const chunkMaxChars = segmentTiming ? 240 : TTS_CHUNK_CHARS;
+  // Synthesize in natural paragraph-scale chunks (~950 chars) so Shorts render in 1 continuous
+  // voice pass and long-form retains smooth human prosody while /dev/captioned_speech supplies word timings.
+  const chunkMaxChars = segmentTiming ? 950 : TTS_CHUNK_CHARS;
 
   // Check TTS Cache (Milestone 12) keyed on normalized spoken text
   const cached = await ttsCache.get({ text: spokenText, voice, speed });

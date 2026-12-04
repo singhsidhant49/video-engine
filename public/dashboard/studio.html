@@ -19,6 +19,7 @@
       <nav aria-label="Studio navigation">
         <a data-page="overview" href="/dashboard/overview"><span class="nav-ico">⌂</span>Overview</a>
         <a data-page="calendar" href="/dashboard/calendar"><span class="nav-ico">◷</span>Calendar</a>
+        <a data-page="schedule" href="/dashboard/schedule"><span class="nav-ico">⏱</span>Cron &amp; Queue</a>
         <a data-page="production" href="/dashboard/production"><span class="nav-ico">▶</span>Productions</a>
         <a data-page="channels" href="/dashboard/channels"><span class="nav-ico">◫</span>Channels</a>
         <a data-page="ideas" href="/dashboard/ideas"><span class="nav-ico">✦</span>Ideas</a>
@@ -88,24 +89,47 @@
           <div>
             <p class="eyebrow">CONTENT CALENDAR</p>
             <h2>Scheduled releases across all channels.</h2>
-            <p>Automatically scheduled productions appear here with their winning title, thumbnail concept, and target publish slot. Download, reschedule, or publish directly.</p>
+            <p>Drag videos onto any day to reschedule, click any video to preview its YouTube title, description, thumbnail, and publish destination, or hit Post Now.</p>
           </div>
           <div class="pill-tabs" role="tablist" aria-label="Calendar view">
-            <button type="button" data-calendar-view="agenda" class="active">Agenda</button>
-            <button type="button" data-calendar-view="month">Month Grid</button>
+            <button type="button" data-calendar-view="month" class="active">Month</button>
+            <button type="button" data-calendar-view="week">Week</button>
+            <button type="button" data-calendar-view="agenda">Agenda</button>
           </div>
         </div>
         <div class="calendar-controls filter-bar">
           <label class="field"><span>Channel</span><select id="calendarChannelFilter"><option value="">All channels</option></select></label>
-          <label class="field"><span>Status</span><select id="calendarStatusFilter"><option value="">All active &amp; scheduled</option><option value="approved">Approved</option><option value="queued">Queued</option><option value="producing">Producing</option><option value="ready">Ready to use / upload</option><option value="published">Published</option><option value="failed">Failed</option></select></label>
-          <div style="display:flex;gap:8px;align-items:center">
-            <button class="button secondary sm" id="calendarPrevMonth" type="button" hidden>← Prev</button>
-            <strong id="calendarMonthLabel" style="font-size:13px;min-width:120px;text-align:center" hidden></strong>
-            <button class="button secondary sm" id="calendarNextMonth" type="button" hidden>Next →</button>
+          <label class="field"><span>Status</span><select id="calendarStatusFilter"><option value="">All active &amp; scheduled</option><option value="draft">Draft</option><option value="approved">Approved</option><option value="queued">Queued</option><option value="producing">Producing</option><option value="ready">Ready to publish</option><option value="publishing">Publishing</option><option value="published">Published</option><option value="publish_failed">Publish failed</option><option value="failed">Failed</option></select></label>
+          <label class="field"><span>Format</span><select id="calendarFormatFilter"><option value="">All formats</option><option value="shorts">Shorts (9:16)</option><option value="landscape">Landscape (16:9)</option></select></label>
+          <label class="field"><span>Search</span><input id="calendarSearchInput" type="search" placeholder="Filter by title or keyword…"></label>
+          <div class="calendar-nav-group">
+            <button class="button secondary sm" id="calendarPrevMonth" type="button">← Prev</button>
+            <strong id="calendarMonthLabel" class="calendar-period-label"></strong>
+            <button class="button secondary sm" id="calendarNextMonth" type="button">Next →</button>
+            <button class="button secondary sm" id="calendarTodayBtn" type="button">Today</button>
             <button class="button secondary sm" id="refreshCalendar" type="button">Refresh</button>
           </div>
         </div>
+        <div id="calendarSummary" class="calendar-summary"></div>
+        <div id="calendarUnscheduledTray" class="calendar-unscheduled-tray" hidden></div>
         <div id="calendarContainer"></div>
+      </section>
+
+      <!-- Cron & Queue Schedule -->
+      <section class="page" data-page-panel="schedule">
+        <div class="page-intro">
+          <div>
+            <p class="eyebrow">CRON &amp; QUEUE MONITOR</p>
+            <h2>Channel invocation times &amp; rate-limit pacing.</h2>
+            <p>See exact next cron invocation times for every channel, alternating round-robin production order, YouTube publish spacing, and live API cooldowns.</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="button secondary" id="scheduleRebalanceBtn" type="button">Sync &amp; Rebalance Auto-Strategy</button>
+            <button class="button primary" id="refreshScheduleBtn" type="button">Refresh</button>
+          </div>
+        </div>
+        <div id="scheduleQueueMetrics" class="metric-grid" style="margin-bottom:18px"></div>
+        <div id="scheduleCronContainer"></div>
       </section>
 
       <!-- Productions -->
@@ -182,8 +206,12 @@
             <h2>Each channel runs on its own strategy.</h2>
             <p>Connect YouTube channels individually, define visual style and duration guardrails, and enable autonomous ideation, packaging, production, and calendar scheduling.</p>
           </div>
-          <button class="button primary" id="newChannel">New channel</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="button secondary" id="rebalancePortfolioBtn" type="button">Sync &amp; Rebalance Auto-Strategy</button>
+            <button class="button primary" id="newChannel">New channel</button>
+          </div>
         </div>
+        <div id="portfolioGuardrailBar" class="calendar-summary" hidden></div>
         <div id="channelGrid" class="channel-grid"></div>
       </section>
 
@@ -357,9 +385,94 @@
             <label class="check-card"><input id="channelAutoScheduleCalendar" type="checkbox" checked><span><strong>Auto-assign calendar slots</strong><small>Assign next open publish date/time automatically.</small></span></label>
           </div>
           <div id="channelAutomationFields" class="form-grid" hidden>
-            <label class="field"><span>Production schedule · cron</span><input id="channelCron" value="0 12 * * *"></label>
-            <label class="field"><span>Calendar release cron (optional)</span><input id="channelPublishCron" placeholder="Defaults to production schedule"></label>
-            <label class="field"><span>Timezone</span><input id="channelTimezone" value="Asia/Calcutta"></label>
+            <label class="field wide"><span>Posting strategy mode</span><select id="channelStrategyMode">
+              <option value="auto" selected>Auto-Pilot (staggered across all channels &amp; YouTube quota)</option>
+              <option value="manual">Manual (keep my exact custom schedule)</option>
+            </select></label>
+            <div class="field wide schedule-picker-card">
+              <div class="schedule-picker-head">
+                <span>Format rotation by day of week (optional)</span>
+                <small class="muted">Assign which days produce Shorts vs. Long-form</small>
+              </div>
+              <div class="schedule-picker-grid">
+                <div class="field">
+                  <span>Shorts days</span>
+                  <div id="channelShortsDays" class="weekday-pills">
+                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="1">Mon</button>
+                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="2">Tue</button>
+                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="3">Wed</button>
+                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="4">Thu</button>
+                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="5">Fri</button>
+                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="6">Sat</button>
+                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="0">Sun</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <span>Long-form (16:9) days</span>
+                  <div id="channelLandscapeDays" class="weekday-pills">
+                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="1">Mon</button>
+                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="2">Tue</button>
+                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="3">Wed</button>
+                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="4">Thu</button>
+                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="5">Fri</button>
+                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="6">Sat</button>
+                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="0">Sun</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="field wide schedule-picker-card">
+              <div class="schedule-picker-head">
+                <span>Production schedule · date &amp; time</span>
+                <small id="channelScheduleSummary" class="muted">Daily at 12:00 (Asia/Calcutta) · cron 0 12 * * *</small>
+              </div>
+              <div class="schedule-picker-grid">
+                <label class="field"><span>Frequency</span><select id="channelScheduleFreq">
+                  <option value="daily" selected>Every day</option>
+                  <option value="weekly">Selected days of week</option>
+                  <option value="monthly">Monthly on date</option>
+                  <option value="custom">Custom cron</option>
+                </select></label>
+                <label class="field" id="channelScheduleTimeField"><span>Time</span><input id="channelScheduleTime" type="time" value="12:00"></label>
+                <label class="field" id="channelScheduleDateField" hidden><span>Day of month (date)</span><input id="channelScheduleDate" type="date"></label>
+                <label class="field" id="channelScheduleCronField" hidden><span>Custom cron expression</span><input id="channelCron" value="0 12 * * *" placeholder="0 12 * * *"></label>
+              </div>
+              <div id="channelScheduleWeekdays" class="weekday-pills" hidden>
+                <button type="button" class="weekday-pill" data-dow="1">Mon</button>
+                <button type="button" class="weekday-pill" data-dow="2">Tue</button>
+                <button type="button" class="weekday-pill" data-dow="3">Wed</button>
+                <button type="button" class="weekday-pill" data-dow="4">Thu</button>
+                <button type="button" class="weekday-pill" data-dow="5">Fri</button>
+                <button type="button" class="weekday-pill" data-dow="6">Sat</button>
+                <button type="button" class="weekday-pill" data-dow="0">Sun</button>
+              </div>
+            </div>
+            <div class="field wide schedule-picker-card">
+              <div class="schedule-picker-head">
+                <span>Calendar release slot</span>
+                <small id="channelPublishSummary" class="muted">Same as production schedule</small>
+              </div>
+              <div class="schedule-picker-grid">
+                <label class="field"><span>Release slot mode</span><select id="channelPublishMode">
+                  <option value="same" selected>Same as production schedule</option>
+                  <option value="custom_time">Different release time</option>
+                  <option value="custom_cron">Custom release cron</option>
+                </select></label>
+                <label class="field" id="channelPublishTimeField" hidden><span>Release time</span><input id="channelPublishTime" type="time" value="18:00"></label>
+                <label class="field" id="channelPublishCronField" hidden><span>Custom release cron</span><input id="channelPublishCron" placeholder="Defaults to production schedule"></label>
+              </div>
+            </div>
+            <label class="field"><span>Timezone</span><input id="channelTimezone" value="Asia/Calcutta" list="channelTimezoneOptions">
+              <datalist id="channelTimezoneOptions">
+                <option value="Asia/Calcutta"></option>
+                <option value="UTC"></option>
+                <option value="America/New_York"></option>
+                <option value="America/Los_Angeles"></option>
+                <option value="Europe/London"></option>
+                <option value="Asia/Dubai"></option>
+                <option value="Asia/Singapore"></option>
+              </datalist>
+            </label>
             <label class="field"><span>Approval</span><select id="channelApproval"><option value="manual_approval">Manual approval</option><option value="automatic">Automatic production</option></select></label>
             <label class="field"><span>Queue priority</span><select id="channelQueuePriority"><option value="high">High</option><option value="normal" selected>Normal</option><option value="low">Low</option></select></label>
             <label class="field"><span>Maximum pending videos</span><input id="channelMaxPending" type="number" min="1" max="10" value="2"></label>
@@ -396,6 +509,7 @@
             <label class="field"><span>Default content type</span><select id="channelContentType"><option value="auto">AI chooses by topic</option><option value="documentary">Documentary</option><option value="explainer">Explainer</option><option value="meditation">Meditation &amp; sleep</option><option value="story">Storytelling</option><option value="motivational">Motivational</option><option value="audiobook">Audiobook</option><option value="business">Business</option><option value="finance">Finance</option><option value="psychology">Psychology</option><option value="science">Science</option><option value="technology">Technology</option><option value="mystery">Mystery</option><option value="horror">Horror</option></select></label>
             <label class="field"><span>Language</span><select id="channelLanguage"><option value="en">English (en)</option><option value="hi">Hindi · हिन्दी (hi)</option></select></label>
             <label class="field"><span>Voice</span><select id="channelVoice"><option value="auto">AI chooses</option><optgroup label="English voices"><option value="af_heart">Heart - warm female</option><option value="af_bella">Bella - crisp female</option><option value="af_nicole">Nicole - soft female</option><option value="am_puck">Puck - resonant male</option></optgroup><optgroup label="Hindi voices"><option value="hf_alpha">Alpha - warm Hindi female</option><option value="hf_beta">Beta - crisp Hindi female</option><option value="hm_omega">Omega - deep Hindi male</option><option value="hm_psi">Psi - storytelling Hindi male</option></optgroup></select></label>
+            <label class="field"><span>Voice speed</span><select id="channelVoiceSpeed"><option value="0.75">0.75x (Slow / Deep)</option><option value="0.85">0.85x (Calm)</option><option value="0.9">0.9x (Clear Story)</option><option value="0.95">0.95x (Relaxed)</option><option value="1" selected>1.0x (Natural — Default)</option><option value="1.1">1.1x (Energetic)</option><option value="1.2">1.2x (Fast)</option></select></label>
             <label class="field wide"><span>Tone</span><input id="channelTone" maxlength="200" value="clear, compelling, and authoritative"></label>
             <label class="check-card wide"><input id="channelSubtitles" type="checkbox" checked><span><strong>Burn in subtitles</strong><small>Use readable captions in every generated video.</small></span></label>
           </div>
@@ -406,24 +520,80 @@
     </form>
   </dialog>
 
-  <!-- Idea / Calendar Edit Dialog -->
-  <dialog id="ideaEditDialog">
+  <!-- Idea / Calendar Inspector & Scheduler Dialog -->
+  <dialog id="ideaEditDialog" class="calendar-inspector-dialog">
     <form method="dialog" id="ideaEditForm" class="dialog-form">
       <div class="dialog-head">
-        <div><p class="eyebrow">CALENDAR &amp; PACKAGING</p><h2>Edit scheduled idea</h2></div>
+        <div><p class="eyebrow">YOUTUBE CALENDAR INSPECTOR</p><h2 id="ideaEditHeading">Video &amp; Schedule</h2></div>
         <button class="icon-button" value="cancel" aria-label="Close">×</button>
       </div>
       <div class="dialog-body">
-        <div class="form-grid">
-          <label class="field wide"><span>Title</span><input id="editIdeaTitle" required minlength="5" maxlength="100"></label>
-          <label class="field wide"><span>Spoken hook</span><input id="editIdeaHook" required minlength="5" maxlength="300"></label>
-          <label class="field wide"><span>Thumbnail concept</span><textarea id="editIdeaThumbnail" required rows="2" minlength="5" maxlength="500"></textarea></label>
+        <div id="ideaInspectorMedia" class="inspector-media-grid" hidden>
+          <div class="inspector-preview-box">
+            <div class="inspector-preview-tabs">
+              <button type="button" class="button secondary sm active" id="ideaInspectorShowThumb">Thumbnail</button>
+              <button type="button" class="button secondary sm" id="ideaInspectorShowVideo">Play Video</button>
+              <button type="button" class="button secondary sm" id="ideaEditDownloadBtn">Download MP4</button>
+            </div>
+            <img id="ideaInspectorThumb" class="inspector-thumb-img" alt="Video thumbnail preview">
+            <video id="ideaInspectorVideo" class="inspector-video-player" controls playsinline hidden></video>
+          </div>
+          <div class="inspector-yt-meta">
+            <div class="schedule-picker-card">
+              <div class="schedule-picker-head">
+                <span>Where &amp; when it publishes</span>
+                <a id="ideaEditYoutubeLink" href="#" target="_blank" rel="noopener noreferrer" class="calendar-youtube-link" hidden></a>
+              </div>
+              <div id="ideaInspectorDest" class="inspector-dest-details"></div>
+            </div>
+            <div class="schedule-picker-card">
+              <div class="schedule-picker-head">
+                <span>YouTube Title</span>
+                <button type="button" class="button secondary sm" id="copyYtTitleBtn">Copy</button>
+              </div>
+              <div id="ideaInspectorYtTitle" class="inspector-yt-title"></div>
+            </div>
+            <div class="schedule-picker-card">
+              <div class="schedule-picker-head">
+                <span>YouTube Description</span>
+                <button type="button" class="button secondary sm" id="copyYtDescBtn">Copy</button>
+              </div>
+              <textarea id="ideaInspectorYtDesc" class="inspector-yt-desc" rows="5" readonly></textarea>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-grid" style="margin-top:12px">
           <label class="field"><span>Publish date &amp; time (local)</span><input id="editIdeaPublishAt" type="datetime-local"></label>
           <label class="field"><span>Status</span><select id="editIdeaStatus"><option value="draft">Draft</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></label>
+          <div class="field wide">
+            <span>Quick reschedule</span>
+            <div class="quick-reschedule-row">
+              <button type="button" class="button secondary sm" data-reschedule-preset="tomorrow12">Tomorrow 12:00</button>
+              <button type="button" class="button secondary sm" data-reschedule-preset="plus1d">+1 day</button>
+              <button type="button" class="button secondary sm" data-reschedule-preset="plus3d">+3 days</button>
+              <button type="button" class="button secondary sm" data-reschedule-preset="plus7d">+7 days</button>
+              <button type="button" class="button secondary sm" data-reschedule-preset="clear">Clear slot</button>
+            </div>
+          </div>
+          <label class="field wide"><span>Idea / Working Title</span><input id="editIdeaTitle" required minlength="5" maxlength="100"></label>
+          <label class="field wide"><span>Spoken hook</span><input id="editIdeaHook" required minlength="5" maxlength="300"></label>
+          <label class="field wide"><span>Thumbnail concept</span><textarea id="editIdeaThumbnail" required rows="2" minlength="5" maxlength="500"></textarea></label>
+          <div id="ideaEditYoutubeRow" class="field wide schedule-picker-card" hidden>
+            <div class="schedule-picker-head">
+              <span>YouTube publishing actions</span>
+              <small id="ideaEditPublishHint" class="muted">Post immediately or schedule for the selected slot.</small>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <button type="button" class="button primary sm" id="ideaEditPostNowBtn">Post Now (Immediate)</button>
+              <button type="button" class="button secondary sm" id="ideaEditPublishBtn">Publish / Schedule on YouTube</button>
+              <button type="button" class="button secondary sm" id="ideaEditProduceBtn" hidden>Produce now</button>
+            </div>
+          </div>
         </div>
         <p id="ideaEditError" class="error-text" style="margin-top:10px"></p>
       </div>
-      <div class="dialog-actions"><button class="button secondary" value="cancel">Cancel</button><button class="button primary" type="submit">Save changes</button></div>
+      <div class="dialog-actions"><button class="button secondary" value="cancel">Close</button><button class="button primary" type="submit">Save schedule &amp; changes</button></div>
     </form>
   </dialog>
 

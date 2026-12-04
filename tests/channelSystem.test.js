@@ -15,6 +15,10 @@ import { YouTubePublisherService } from '../src/services/youtubePublisherService
 import { createChannelApiRouter } from '../src/server/channelApiRouter.js';
 import { videoApiErrorHandler } from '../src/server/videoApiRouter.js';
 import { importYouTubeAnalyticsCsv, parseCsv } from '../src/services/youtubeAnalyticsImportService.js';
+import { generateVideoPackage } from '../src/services/thumbnailGenerator.js';
+import { rebalancePortfolioStrategies, preferredFormatForDay } from '../src/services/channelStrategyPlanner.js';
+import { getGenreDirectingInstructions } from '../src/services/aiDirectorService.js';
+import { CreateVideoRequestSchema } from '../src/server/videoApiSchemas.js';
 
 const channel = (overrides = {}) => ChannelProfileSchema.parse({
   id: 'science-lab', name: 'Science Lab', niche: 'practical science', targetAudience: 'curious adults',
@@ -680,6 +684,18 @@ test('YouTube publishIdea preserves Hindi hashtags, tags Shorts, compresses >2MB
   assert.ok(captured.thumbBytes <= 1_950_000);
   assert.match(out.thumbnailWarning || '', /403/);
   assert.match(storedIdea.error || '', /403/);
+
+  const reused = await publisher.publishIdea('acct-a', storedChannel.id, storedIdea.id);
+  assert.equal(reused.reused, true);
+  assert.equal(reused.youtubeVideoId, 'yt_vid_999');
+
+  const futurePublishAt = new Date(Date.now() + 3_600_000).toISOString();
+  const reposted = await publisher.publishIdea('acct-a', storedChannel.id, storedIdea.id, { repost: true, publishAt: futurePublishAt });
+  assert.equal(reposted.reused, false);
+  assert.equal(reposted.scheduled, true);
+  assert.equal(captured.metadata.status.privacyStatus, 'private');
+  assert.equal(captured.metadata.status.publishAt, futurePublishAt);
+  assert.equal(storedIdea.publishAt, futurePublishAt);
 });
 
 test('automatic channel scheduler avoids double-brainstorming in one tick when replenishing empty backlog', async () => {
@@ -810,4 +826,289 @@ test('channel brainstorm deduplicates against sibling channels and meditation sc
   const batchB = await director.brainstorm('acct-a', 'psych-b', { count: 4, useAi: false });
   const titlesA = new Set(batchA.map((i) => i.title.toLowerCase()));
   assert.ok(batchB.every((i) => !titlesA.has(i.title.toLowerCase())), 'Sibling channel brainstorm should not reuse exact titles from sibling channel');
+});
+
+test('Hindi video packaging creates bilingual Hindi + English title & SEO description for fast YouTube growth', () => {
+  const pkg = generateVideoPackage({
+    title: 'इमोशनल समझ को लेकर लोग यह गलती क्यों करते हैं?',
+    topic: 'Emotional Intelligence Mistakes',
+    niche: 'Psychology',
+    language: 'hi',
+    format: 'shorts',
+    script: 'जब आप गुस्से में तुरंत जवाब देते हैं तो बात बिगड़ जाती है। सही तरीका है तीन सेकंड रुकना।',
+    scenes: [
+      { id: 's1', purpose: 'hook', narration: 'जब आप गुस्से में तुरंत जवाब देते हैं तो बात बिगड़ जाती है।', durationInFrames: 180 },
+      { id: 's2', purpose: 'payoff', narration: 'सही तरीका है तीन सेकंड रुकना।', durationInFrames: 150 },
+    ],
+  }, { fps: 30, durationInFrames: 330, scenes: [] }, {
+    format: 'shorts',
+    metadata: { primaryKeyword: 'Emotional Intelligence', language: 'hi' },
+  });
+
+  assert.match(pkg.title, /[\u0900-\u097F]/);
+  assert.match(pkg.title, /[A-Za-z]{2,}/);
+  assert.match(pkg.description, /[\u0900-\u097F]/);
+  assert.match(pkg.description, /Emotional Intelligence/i);
+  assert.match(pkg.description, /#Shorts/);
+  assert.ok(scoreTitle(pkg.title) >= 70);
+});
+
+test('syncAnalytics queries reach with dimensions=video, converts CTR ratio to %, and feeds retention/CTR into video generation prompts', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'yt-analytics-fix-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const store = new ChannelStore({ rootDir: root });
+  await store.init();
+  const storedChannel = await store.putChannel('acct-a', channel({ id: 'analytics-ch' }));
+  const storedIdea = await store.putIdea('acct-a', {
+    id: 'idea-yt-1',
+    channelId: storedChannel.id,
+    title: 'Why Smart People Overthink',
+    titleCandidates: [{ text: 'Why Smart People Overthink', angle: 'curiosity_gap', score: 85, selected: true }],
+    hookFormula: 'contradiction_claim',
+    spokenHook: 'Smart brains loop on problems they cannot control.',
+    narrativeArc: 'Hook -> Mechanism -> Fix',
+    contentPillar: 'overthinking',
+    retentionScore: 80,
+    titleScore: 85,
+    compositeScore: 34,
+    format: 'shorts',
+    durationSeconds: 45,
+    durationRationale: 'Tight loop',
+    trafficStrategy: 'browse_first',
+    primaryKeyword: 'overthinking',
+    thumbnailConcept: 'Focused portrait with glowing thought loop',
+    thumbnailCandidates: [{ concept: 'Focused portrait with glowing thought loop', variant: 'expressive_subject', overlayText: 'STOP OVERTHINKING', selected: true }],
+    packagingExperiment: { titleAngle: 'curiosity_gap', hookVariant: 'contradiction_claim', thumbnailVariant: 'expressive_subject', hypothesis: 'Curiosity gap boosts CTR' },
+    whyThisIdea: 'High demand',
+    evidenceSource: 'Channel input',
+    status: 'published',
+    youtubeVideoId: 'yt_abc_123',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+
+  const env = {
+    YOUTUBE_CLIENT_ID: 'cid',
+    YOUTUBE_CLIENT_SECRET: 'csec',
+    YOUTUBE_REDIRECT_URI: 'https://studio.test/cb',
+    YOUTUBE_OAUTH_STATE_SECRET: 's'.repeat(40),
+    YOUTUBE_TOKEN_ENCRYPTION_KEY: 'e'.repeat(40),
+  };
+  const queries = [];
+  const fetchImpl = async (url) => {
+    const u = String(url);
+    queries.push(u);
+    if (u.startsWith('https://oauth2.googleapis.com/token')) {
+      return new Response(JSON.stringify({ access_token: 'tok-1', refresh_token: 'ref-1', expires_in: 3600 }), { status: 200 });
+    }
+    if (u.includes('/youtube/v3/channels')) {
+      return new Response(JSON.stringify({ items: [{ id: 'UC123', snippet: { title: 'Analytics Ch' } }] }), { status: 200 });
+    }
+    if (u.includes('youtubeanalytics.googleapis.com/v2/reports') && u.includes('videoThumbnailImpressions')) {
+      assert.ok(u.includes('dimensions=video&') || u.endsWith('dimensions=video'), 'Reach query must use dimensions=video');
+      assert.equal(u.includes('creatorContentType'), false);
+      return new Response(JSON.stringify({
+        columnHeaders: [{ name: 'video' }, { name: 'videoThumbnailImpressions' }, { name: 'videoThumbnailImpressionsClickRate' }],
+        rows: [['yt_abc_123', 12000, 0.064]],
+      }), { status: 200 });
+    }
+    if (u.includes('youtubeanalytics.googleapis.com/v2/reports')) {
+      return new Response(JSON.stringify({
+        columnHeaders: [{ name: 'video' }, { name: 'creatorContentType' }, { name: 'views' }, { name: 'estimatedMinutesWatched' }, { name: 'averageViewDuration' }, { name: 'averageViewPercentage' }, { name: 'subscribersGained' }],
+        rows: [['yt_abc_123', 'SHORTS', 850, 510, 36, 72.5, 14]],
+      }), { status: 200 });
+    }
+    if (u.includes('/youtube/v3/videos')) {
+      return new Response(JSON.stringify({
+        items: [{ id: 'yt_abc_123', snippet: { title: 'Why Smart People Overthink', publishedAt: '2026-12-01T12:00:00.000Z' }, contentDetails: { duration: 'PT45S' } }],
+      }), { status: 200 });
+    }
+    throw new Error(`Unexpected URL: ${u}`);
+  };
+
+  const publisher = new YouTubePublisherService({ store, videoService: {}, env, fetchImpl });
+  const auth = new URL(await publisher.authorizationUrl('acct-a', storedChannel.id));
+  await publisher.handleCallback({ code: 'code1', state: auth.searchParams.get('state') });
+  const syncResult = await publisher.syncAnalytics('acct-a', storedChannel.id, { days: 30 });
+
+  assert.equal(syncResult.imported, 1);
+  assert.equal(syncResult.snapshots[0].clickThroughRate, 6.4);
+  assert.equal(syncResult.snapshots[0].titleAngle, 'curiosity_gap');
+  assert.equal(syncResult.snapshots[0].averageViewPercentage, 72.5);
+
+  const director = new ChannelDirectorService({ store, videoService: {} });
+  const req = director.buildVideoRequest(storedChannel, storedIdea, {
+    performanceSummary: {
+      sampleSize: 4,
+      formats: { shorts: { weightedAverageViewedPercentage: 42.5, weightedCtr: 3.8 } },
+      winningTitleAngle: 'curiosity_gap',
+      winningHookFormula: 'contradiction_claim',
+    },
+  });
+  assert.match(req.prompt, /CHANNEL ANALYTICS FEEDBACK \(4 measured videos\)/);
+  assert.match(req.prompt, /42\.5%/);
+  assert.match(req.prompt, /3\.8%/);
+});
+
+test('auto-posting strategy rebalances 12 channels without collisions and scheduler holds queue on rate limits & YouTube quota', async () => {
+  const channels = Array.from({ length: 12 }, (_, idx) => channel({
+    id: `ch-${idx + 1}`,
+    name: `Channel ${idx + 1}`,
+    language: idx % 2 === 0 ? 'hi' : 'en',
+    createdAt: new Date(Date.UTC(2026, 11, 1, idx, 0, 0)).toISOString(),
+    automation: { enabled: true, strategyMode: idx === 11 ? 'manual' : 'auto', scheduleCron: '0 12 * * *' },
+  }));
+  const updated = rebalancePortfolioStrategies(channels, { maxDailyUploads: 5 });
+  assert.equal(updated.length, 11, 'Manual channel should remain untouched while 11 auto channels rebalance');
+  const crons = new Set(updated.map((c) => c.automation.scheduleCron));
+  assert.equal(crons.size, 11, 'Each auto channel gets a distinct staggered production cron');
+  assert.ok(updated.every((c) => c.automation.shortsDays.length >= 1 && c.automation.landscapeDays.length === 1));
+
+  // Verify scheduler respects rate-limit hold without incrementing consecutiveFailures and enforces daily upload cap
+  const dueCh = channel({
+    id: 'rate-limit-ch',
+    automation: { enabled: true, approvalMode: 'automatic', scheduleCron: '0 9 * * *', timezone: 'UTC', autoPublish: true },
+  });
+  let savedCh = null;
+  let publishAttempts = 0;
+  const readyIdeas = [
+    { id: 'idea-r1', channelId: dueCh.id, status: 'ready', format: 'shorts', compositeScore: 30, updatedAt: '2026-12-04T01:00:00.000Z' },
+    { id: 'idea-r2', channelId: dueCh.id, status: 'ready', format: 'shorts', compositeScore: 28, updatedAt: '2026-12-04T02:00:00.000Z' },
+    { id: 'idea-app', channelId: dueCh.id, status: 'approved', format: 'shorts', compositeScore: 35, updatedAt: '2026-12-04T02:00:00.000Z' },
+  ];
+  const store = {
+    listAllChannels: async () => [{ ownerId: 'acct-a', channel: dueCh }],
+    listIdeas: async () => readyIdeas,
+    putChannel: async (_o, value) => { savedCh = value; Object.assign(dueCh, value); },
+    putIdea: async (_o, idea) => {
+      const idx = readyIdeas.findIndex((x) => x.id === idea.id);
+      if (idx >= 0) readyIdeas[idx] = idea;
+    },
+  };
+  const director = {
+    brainstorm: async () => [],
+    produce: async () => {
+      const err = new Error('Pixabay HTTP 429 rate limit exceeded; retry after 120s');
+      err.retryAfterSeconds = 120;
+      throw err;
+    },
+  };
+  const publisher = {
+    publishIdea: async (_o, _c, id) => {
+      publishAttempts += 1;
+      const target = readyIdeas.find((i) => i.id === id);
+      target.status = 'published';
+      target.updatedAt = '2026-12-04T09:00:00.000Z';
+      return { youtubeVideoId: 'yt_1' };
+    },
+  };
+  const scheduler = new ChannelScheduler({ store, director, videoService: {}, publisher, maxDailyYouTubeUploads: 1 });
+  await scheduler.tick(new Date('2026-12-04T09:00:00.000Z'));
+
+  assert.equal(publishAttempts, 1, 'Daily YouTube quota guard caps auto-publish at maxDailyYouTubeUploads=1');
+  assert.equal(savedCh.automation.consecutiveFailures, 0, 'Rate limit hold must not count as a permanent failure');
+  assert.ok(savedCh.automation.nextRetryAt, 'Scheduler sets nextRetryAt cooldown on rate limit');
+  assert.equal(preferredFormatForDay({ automation: { timezone: 'UTC', shortsDays: [5], landscapeDays: [0] } }, new Date('2026-12-04T09:00:00.000Z')), 'shorts');
+});
+
+test('channel voiceSpeed passes through schema & director for any selected voice and horror/story Shorts keep narrative arcs', () => {
+  const hindiHorrorChannel = channel({
+    id: 'hindi-horror-ch',
+    language: 'hi',
+    niche: 'Hindi Horror Stories',
+    productionDefaults: { contentType: 'horror', voice: 'hf_beta', voiceSpeed: 0.9, formats: ['shorts', 'landscape'] },
+  });
+  assert.equal(hindiHorrorChannel.productionDefaults.voiceSpeed, 0.9);
+  const director = new ChannelDirectorService({ store: {}, videoService: {} });
+  const req = CreateVideoRequestSchema.parse(director.buildVideoRequest(hindiHorrorChannel, {
+    id: 'idea-horror-1',
+    channelId: hindiHorrorChannel.id,
+    title: 'रात के दो बजे का कमरा | Midnight Horror Story',
+    format: 'shorts',
+    durationSeconds: 58,
+    durationRationale: 'Tight horror story',
+    trafficStrategy: 'browse_first',
+    primaryKeyword: 'hindi horror story',
+    spokenHook: 'रात के दो बजे मेरे कमरे के बाहर किसी ने धीरे से दस्तक दी।',
+    narrativeArc: 'Setup -> Escalation -> Chilling Reveal',
+    contentPillar: 'Horror',
+    thumbnailConcept: 'Dark hallway door slightly ajar with warm rim light',
+    packagingExperiment: { titleAngle: 'curiosity_gap', hookVariant: 'in_medias_res', thumbnailVariant: 'expressive_subject', hypothesis: 'Horror suspense lifts watch time' },
+    whyThisIdea: 'High retention horror story',
+    evidenceSource: 'Channel profile',
+  }));
+  assert.equal(req.audio.voice, 'hf_beta');
+  assert.equal(req.audio.speed, 0.9);
+
+  const horrorShorts = getGenreDirectingInstructions('horror', 'shorts');
+  assert.match(horrorShorts.roleDescription, /horror/i);
+  assert.match(horrorShorts.structureGuidance, /Escalating Dread/i);
+
+  const storyShorts = getGenreDirectingInstructions('story', 'shorts');
+  assert.match(storyShorts.roleDescription, /storyteller/i);
+  assert.match(storyShorts.structureGuidance, /Complication & Choice/i);
+});
+
+test('scheduler rotates channels alternately and spaces productions & YouTube publishes with cooldown gaps', async () => {
+  const chA = channel({ id: 'rot-a', name: 'Channel A', automation: { enabled: true, approvalMode: 'automatic', scheduleCron: '* * * * *', timezone: 'UTC', autoPublish: true } });
+  const chB = channel({ id: 'rot-b', name: 'Channel B', automation: { enabled: true, approvalMode: 'automatic', scheduleCron: '* * * * *', timezone: 'UTC', autoPublish: true } });
+  const ideasByChannel = {
+    'rot-a': [
+      { id: 'idea-a-ready', channelId: 'rot-a', status: 'ready', format: 'shorts', compositeScore: 30 },
+      { id: 'idea-a-app', channelId: 'rot-a', status: 'approved', format: 'shorts', compositeScore: 32 },
+    ],
+    'rot-b': [
+      { id: 'idea-b-ready', channelId: 'rot-b', status: 'ready', format: 'shorts', compositeScore: 30 },
+      { id: 'idea-b-app', channelId: 'rot-b', status: 'approved', format: 'shorts', compositeScore: 32 },
+    ],
+  };
+  const producedOrder = [];
+  const publishedOrder = [];
+  const store = {
+    listAllChannels: async () => [{ ownerId: 'acct-a', channel: chA }, { ownerId: 'acct-a', channel: chB }],
+    listIdeas: async (_o, cid) => ideasByChannel[cid] || [],
+    putChannel: async (_o, value) => {
+      if (value.id === 'rot-a') Object.assign(chA, value);
+      else Object.assign(chB, value);
+    },
+    putIdea: async (_o, idea) => {
+      const list = ideasByChannel[idea.channelId];
+      const idx = list.findIndex((i) => i.id === idea.id);
+      if (idx >= 0) list[idx] = idea;
+    },
+  };
+  const director = {
+    brainstorm: async () => [],
+    produce: async (_o, cid) => { producedOrder.push(cid); },
+  };
+  const publisher = {
+    publishIdea: async (_o, cid, id) => {
+      publishedOrder.push(cid);
+      const item = ideasByChannel[cid].find((i) => i.id === id);
+      item.status = 'published';
+      item.updatedAt = new Date().toISOString();
+      return { youtubeVideoId: `yt_${cid}` };
+    },
+  };
+  const scheduler = new ChannelScheduler({
+    store, director, videoService: {}, publisher,
+    minProductionGapMs: 60_000, minPublishGapMs: 60_000, maxDailyYouTubeUploads: 5,
+  });
+
+  // Tick 1 at 10:00: produces rot-a and publishes rot-a (rot-b waits for cooldown gap)
+  await scheduler.tick(new Date('2026-12-04T10:00:00.000Z'));
+  assert.deepEqual(producedOrder, ['rot-a']);
+  assert.deepEqual(publishedOrder, ['rot-a']);
+
+  // Tick 2 at 10:00:30 (inside 60s gap): holds queue cleanly
+  await scheduler.tick(new Date('2026-12-04T10:00:30.000Z'));
+  assert.deepEqual(producedOrder, ['rot-a']);
+  assert.deepEqual(publishedOrder, ['rot-a']);
+
+  // Tick 3 at 10:01:05 (after 60s gap): alternates to rot-b!
+  await scheduler.tick(new Date('2026-12-04T10:01:05.000Z'));
+  assert.deepEqual(producedOrder, ['rot-a', 'rot-b']);
+  assert.deepEqual(publishedOrder, ['rot-a', 'rot-b']);
+  assert.equal(scheduler.getStatus().lastProducedChannelId, 'rot-b');
+  assert.equal(scheduler.getStatus().lastPublishedChannelId, 'rot-b');
 });

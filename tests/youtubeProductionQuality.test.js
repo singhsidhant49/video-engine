@@ -18,12 +18,12 @@ test('YouTube Shorts narration profile targets 165–190 WPM delivery', () => {
     format: 'shorts',
   });
 
-  assert.ok(shortsProfile.speed >= 1.05 && shortsProfile.speed <= 1.12, `Shorts speed ${shortsProfile.speed} should retain energy without sounding unnaturally accelerated`);
+  assert.ok(shortsProfile.speed >= 1.0 && shortsProfile.speed <= 1.08, `Shorts speed ${shortsProfile.speed} should stay natural at 1.0x without sounding rushed`);
   // speechRateWps * 60 = WPM
   const wpm = shortsProfile.speechRateWps * 60;
-  assert.ok(wpm >= 165 && wpm <= 190, `Shorts WPM ${wpm} must be within 165–190 WPM sweet spot`);
+  assert.ok(wpm >= 150 && wpm <= 185, `Shorts WPM ${wpm} must be within 150–185 WPM natural sweet spot`);
   assert.equal(shortsProfile.delivery, 'energetic_engaging');
-  assert.ok(shortsProfile.minimumRepairSpeed >= 0.85, 'Shorts repair speed floor must prevent sluggish speech');
+  assert.ok(shortsProfile.minimumRepairSpeed >= 0.92, 'Shorts repair speed floor must prevent sluggish speech');
 });
 
 test('Long-form narration profile targets 140–165 WPM balanced delivery', () => {
@@ -40,7 +40,7 @@ test('Long-form narration profile targets 140–165 WPM balanced delivery', () =
   assert.ok(expWpm >= 145 && expWpm <= 165, `Long-form explainer WPM ${expWpm} must be within 145–165 WPM`);
 
   const docWpm = docProfile.speechRateWps * 60;
-  assert.ok(docWpm >= 140 && docWpm <= 155, `Long-form documentary WPM ${docWpm} must be within 140–155 WPM`);
+  assert.ok(docWpm >= 140 && docWpm <= 165, `Long-form documentary WPM ${docWpm} must be within 140–165 WPM`);
   assert.equal(docProfile.delivery, 'measured_authoritative');
 });
 

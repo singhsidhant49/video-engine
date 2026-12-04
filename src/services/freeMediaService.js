@@ -86,6 +86,20 @@ const SEARCH_TTL_MS = 7 * 24 * 3600 * 1000;
 /** Search failures (rate limits, outages) this process — so reports can tell "unreachable" from "nothing found". */
 export const searchStats = { ok: 0, cached: 0, failed: 0, failures: [] };
 const providerState = new Map();
+
+export function getStockProviderStatus() {
+  const now = Date.now();
+  const out = {};
+  for (const [host, st] of providerState.entries()) {
+    out[host] = {
+      disabled: Boolean(st.disabled),
+      failures: Number(st.failures || 0),
+      cooldownSeconds: st.blockedUntil && st.blockedUntil > now ? Math.ceil((st.blockedUntil - now) / 1000) : 0,
+      blockedUntil: st.blockedUntil && st.blockedUntil > now ? new Date(st.blockedUntil).toISOString() : null,
+    };
+  }
+  return out;
+}
 const hostFailures = new Map();
 const HOST_INTERVAL_MS = {
   'api.pexels.com': 550,
@@ -163,8 +177,13 @@ async function getJson(url, opts, ms = 5000) {
         const retryAfter = Number(res.headers.get('retry-after'));
         const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 2500;
         state.blockedUntil = Date.now() + waitMs;
-        await new Promise((r) => setTimeout(r, waitMs));
-        continue;
+        // Wait inline only for short bursts (<= 8s); longer rate-limit cooldowns stay in blockedUntil so fallback providers or queue hold take over cleanly.
+        if (waitMs <= 8_000) {
+          await new Promise((r) => setTimeout(r, waitMs));
+          continue;
+        }
+        lastErr = `HTTP 429 (cooldown ${Math.ceil(waitMs / 1000)}s)`;
+        break;
       }
       if (res.status < 500) break;
       await new Promise((r) => setTimeout(r, 600));

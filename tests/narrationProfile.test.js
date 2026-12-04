@@ -41,7 +41,7 @@ test('standard documentary narration retains the configured speed', () => {
   const profile = resolveNarrationProfile({ topic: 'How Ancient Rome expanded', baseSpeed: 0.9 });
   assert.equal(profile.id, 'standard');
   assert.equal(profile.speed, 0.9);
-  assert.equal(profile.minimumRepairSpeed, 0.7);
+  assert.equal(profile.minimumRepairSpeed, 0.92);
 });
 
 test('meditation detection includes breathing and body scan language', () => {
@@ -105,54 +105,49 @@ test('content-type tailored speech speed curve applies accurately across YouTube
   assert.equal(med.speed, 0.76);
   assert.equal(med.minimumRepairSpeed, 0.72);
 
-  // Audiobook: 0.82 (British storyteller relaxed pacing)
+  // Audiobook: 0.94 (warm storyteller pacing)
   const audio = resolveNarrationProfile({ contentType: 'audiobook' });
   assert.equal(audio.id, 'audiobook');
-  assert.equal(audio.speed, 0.82);
+  assert.equal(audio.speed, 0.94);
   assert.equal(audio.meditation, false);
 
-  // Documentary and investigative narration stays measured and natural.
+  // Documentary, investigative, story, explainer, educational, tutorial, motivational, business, science, mystery
+  // all default to natural 1.0x speed so Kokoro speaks smoothly without irregular rushing or dragging.
   const doc = resolveNarrationProfile({ contentType: 'documentary' });
-  assert.equal(doc.speed, 0.96);
+  assert.equal(doc.speed, 1.0);
   const inv = resolveNarrationProfile({ contentType: 'investigative' });
-  assert.equal(inv.speed, 0.94);
+  assert.equal(inv.speed, 1.0);
 
-  // Story: 0.95
   const story = resolveNarrationProfile({ contentType: 'story' });
-  assert.equal(story.speed, 0.93);
+  assert.equal(story.speed, 1.0);
 
-  // Explainer: retention-paced without the robotic sound of excessive speed.
   const expShorts = resolveNarrationProfile({ contentType: 'explainer', format: 'shorts' });
-  assert.equal(expShorts.speed, 1.08);
+  assert.equal(expShorts.speed, 1.0);
   const expLand = resolveNarrationProfile({ contentType: 'explainer', format: 'landscape' });
-  assert.equal(expLand.speed, 0.99);
+  assert.equal(expLand.speed, 1.0);
 
-  // Educational: 1.15 for Shorts, 1.02 for Landscape
   const eduShorts = resolveNarrationProfile({ contentType: 'educational', format: 'shorts' });
-  assert.equal(eduShorts.speed, 1.08);
+  assert.equal(eduShorts.speed, 1.0);
   const eduLand = resolveNarrationProfile({ contentType: 'educational', format: 'landscape' });
-  assert.equal(eduLand.speed, 0.99);
+  assert.equal(eduLand.speed, 1.0);
 
-  // Tutorial: 1.12 for Shorts, 0.98 for Landscape
   const tutShorts = resolveNarrationProfile({ contentType: 'tutorial', format: 'shorts' });
-  assert.equal(tutShorts.speed, 1.06);
+  assert.equal(tutShorts.speed, 1.0);
   const tutLand = resolveNarrationProfile({ contentType: 'tutorial', format: 'landscape' });
-  assert.equal(tutLand.speed, 0.96);
+  assert.equal(tutLand.speed, 1.0);
 
-  // Motivational: 1.18 for Shorts, 1.08 for Landscape
   const mot = resolveNarrationProfile({ contentType: 'motivational', format: 'landscape' });
-  assert.equal(mot.speed, 1.03);
+  assert.equal(mot.speed, 1.0);
   const motShorts = resolveNarrationProfile({ contentType: 'motivational', format: 'shorts' });
-  assert.equal(motShorts.speed, 1.10);
-  assert.equal(motShorts.minimumRepairSpeed, 0.85);
+  assert.equal(motShorts.speed, 1.0);
+  assert.equal(motShorts.minimumRepairSpeed, 0.94);
 
-  // Business & Science & Mystery
   const biz = resolveNarrationProfile({ contentType: 'business', format: 'shorts' });
-  assert.equal(biz.speed, 1.08);
+  assert.equal(biz.speed, 1.0);
   const sci = resolveNarrationProfile({ contentType: 'science', format: 'landscape' });
-  assert.equal(sci.speed, 1.00);
+  assert.equal(sci.speed, 1.0);
   const myst = resolveNarrationProfile({ contentType: 'mystery', format: 'shorts' });
-  assert.equal(myst.speed, 1.04);
+  assert.equal(myst.speed, 1.0);
 });
 
 test('meditation subprofile gives priority to topic over broad channel niche name', () => {

@@ -500,7 +500,10 @@ export async function createFacelessVideo({
     let narrationNorm = null;
     let compressionPasses = plan.compressionPasses || 0;
     let expansionPasses = plan.expansionPasses || 0;
-    let synthesisSpeed = narrationProfile.speed;
+    const explicitSpeed = Number(normalizedBrief?.audio?.speed);
+    let synthesisSpeed = Number.isFinite(explicitSpeed) && explicitSpeed >= 0.5 && explicitSpeed <= 2.0
+      ? explicitSpeed
+      : narrationProfile.speed;
 
     if ((canReuse('audio') || noTts) && canReuse('alignment')) {
       console.log(`   ✓ [Reused] narration.wav & words.json (no audio regeneration)`);

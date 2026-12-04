@@ -74,6 +74,7 @@ export const CreateVideoRequestSchema = z.object({
   }),
   audio: z.object({
     voice: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,80}$/).optional(),
+    speed: z.number().min(0.5).max(2.0).optional(),
     music: z.string().trim().max(120).optional(),
   }).strict().default({}),
   subtitles: z.object({ enabled: z.boolean().default(true) }).strict().default({ enabled: true }),

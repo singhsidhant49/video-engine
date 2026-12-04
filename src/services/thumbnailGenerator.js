@@ -61,9 +61,8 @@ export function generateVideoPackage(plan, timeline, options = {}) {
   ].map((item) => String(item || '').replace(/\s+/g, ' ').trim()).filter(Boolean))]
     .map((value) => ({ value, score: scoreTitle(value) - (/\bthe truth about\b/i.test(value) ? 20 : 0) - (/!{2,}|\?{2,}/.test(value) ? 8 : 0) }))
     .sort((left, right) => right.score - left.score);
-  const title = titleCandidates[0]?.value || plan.title || topic;
+  let title = titleCandidates[0]?.value || plan.title || topic;
   const style = plan.style || 'cinematic_dark';
-  const hashtags = buildVideoHashtags({ title, topic, niche: plan.niche || '', primaryKeyword: metadata.primaryKeyword || '' });
 
   const hook = plan.scenes?.[0] || {};
   const payoff = [...(plan.scenes || [])].reverse().find((scene) => ['payoff', 'reveal', 'conclusion'].includes(scene.purpose)) || plan.scenes?.at(-1) || {};
@@ -71,6 +70,20 @@ export function generateVideoPackage(plan, timeline, options = {}) {
   const format = options.format || plan.format || metadata.format || 'landscape';
   const isHindi = String(plan.language || metadata.language || 'en').toLowerCase().startsWith('hi')
     || /[\u0900-\u097F]/.test(`${title} ${hook.narration || ''}`);
+  if (isHindi && !/[A-Za-z]{2,}/.test(title)) {
+    const englishTopic = String(metadata.primaryKeyword || plan.niche || topic || '')
+      .replace(/[^\x20-\x7E]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .split(' ')
+      .filter((w) => w.length > 2)
+      .slice(0, 4)
+      .join(' ');
+    const bilingualSuffix = englishTopic || (format === 'shorts' ? 'Hindi Shorts' : 'Explained in Hindi');
+    const candidate = `${title} | ${bilingualSuffix}`;
+    if (candidate.length <= 100) title = candidate;
+  }
+  const hashtags = buildVideoHashtags({ title, topic, niche: plan.niche || '', primaryKeyword: metadata.primaryKeyword || '' });
   const heroSubject = hook.entity?.name || hook.focus || hook.visual || metadata.thumbnailConcept || topic;
   const meditation = Boolean(plan.style === 'meditation' || /meditat|breath|sleep|ध्यान|नींद/i.test(`${plan.niche || ''} ${topic}`));
   const selectedThumbnailHasNoText = meditation && metadata.thumbnailTextMode === 'none';
@@ -241,13 +254,34 @@ export function generateVideoPackage(plan, timeline, options = {}) {
   const finalHashtags = format === 'shorts' && !hashtags.some((tag) => /^#shorts$/i.test(tag))
     ? ['#Shorts', ...hashtags].slice(0, 5)
     : hashtags;
+  const englishKeywords = [...new Set([
+    metadata.primaryKeyword,
+    plan.niche,
+    ...String(topic || '').replace(/[^\x20-\x7E]+/g, ' ').trim().split(/\s+/).filter((w) => w.length > 3).slice(0, 4),
+  ].map((v) => String(v || '').replace(/[^\x20-\x7E]+/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 5);
+  const bilingualBlock = isHindi
+    ? [
+      '',
+      `📌 In This Video (Hindi + English):`,
+      englishKeywords.length
+        ? `Discover key insights on ${englishKeywords.join(', ')} explained simply in Hindi.`
+        : `Watch this complete Hindi breakdown with clear real-world examples and practical takeaways.`,
+    ].join('\n')
+    : null;
   const ctaLine = meditation
-    ? (isHindi ? 'हर दिन शांत ध्यान और सुकून के लिए चैनल को सब्सक्राइब करें।' : 'Subscribe for calming daily guided meditations, sleep journeys, and affirmations.')
-    : (isHindi ? 'अगर यह वीडियो उपयोगी लगा तो लाइक करें और ऐसे ही नए वीडियो के लिए सब्सक्राइब करें।' : 'If this breakdown helped you see things clearly, hit like and subscribe for weekly deep dives.');
+    ? (isHindi
+      ? 'हर दिन शांत ध्यान और सुकून के लिए चैनल को सब्सक्राइब करें। | Subscribe for daily guided meditation, calm sleep & mindfulness.'
+      : 'Subscribe for calming daily guided meditations, sleep journeys, and affirmations.')
+    : (isHindi
+      ? '💬 कमेंट में अपनी राय बताएं! वीडियो पसंद आया तो लाइक करें और ऐसे ही दमदार वीडियो के लिए सब्सक्राइब करें।\nLike, Share & Subscribe for more high-impact Hindi explainers!'
+      : '💬 What surprised you most? Drop your thoughts below, hit like if this clicked, and subscribe for weekly deep dives.');
 
   const descriptionParts = [
-    metadata.primaryKeyword ? `${title}\n${metadata.primaryKeyword}` : title,
-    openingSummary,
+    openingSummary || title,
+    metadata.primaryKeyword && !String(openingSummary || '').toLowerCase().includes(String(metadata.primaryKeyword).toLowerCase())
+      ? `🔎 Topic: ${metadata.primaryKeyword}`
+      : null,
+    bilingualBlock,
     ...(format !== 'shorts' && chapters.length >= 2
       ? ['', '⏱️ CHAPTERS:', chapters.map((c) => `${c.time} - ${c.title}`).join('\n')]
       : []),
