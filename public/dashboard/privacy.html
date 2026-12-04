@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Privacy Policy — VideoForge</title>
+  <link rel="icon" type="image/png" href="/dashboard/videoforge-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/dashboard/studio.css">
+  <style>
+    .legal-wrap { max-width: 860px; margin: 0 auto; padding: 32px 24px 64px; }
+    .legal-nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; flex-wrap: wrap; }
+    .legal-brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; }
+    .legal-brand img { height: 42px; width: auto; display: block; object-fit: contain; }
+    .legal-links { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+    .legal-links a { color: var(--text-soft); text-decoration: none; font-size: 14px; font-weight: 500; }
+    .legal-links a:hover { color: var(--text); }
+    .legal-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 32px; }
+    .legal-card h1 { font-family: Manrope, sans-serif; margin: 6px 0 6px; font-size: 30px; }
+    .legal-card h2 { font-family: Manrope, sans-serif; margin: 24px 0 8px; font-size: 18px; color: var(--text); }
+    .legal-card p, .legal-card li { color: var(--text-soft); font-size: 15px; line-height: 1.7; }
+    .legal-card ul { padding-left: 20px; margin: 8px 0; }
+    .legal-card a { color: var(--accent-2); }
+    .legal-meta { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+  </style>
+</head>
+<body>
+  <div class="legal-wrap">
+    <header class="legal-nav">
+      <a class="legal-brand" href="/" aria-label="VideoForge">
+        <img src="/dashboard/videoforge-logo.png" alt="VideoForge">
+      </a>
+      <nav class="legal-links" aria-label="Legal navigation">
+        <a href="/">Home</a>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a class="button secondary sm" href="/signin">Sign in</a>
+      </nav>
+    </header>
+
+    <article class="legal-card">
+      <p class="eyebrow">PRIVACY POLICY</p>
+      <h1>VideoForge Privacy Policy</h1>
+      <p class="legal-meta">Effective date: December 4, 2026</p>
+
+      <p>
+        This Privacy Policy explains how <strong>VideoForge</strong> collects, uses, stores, and protects information when you use the
+        VideoForge Studio web application and connect your Google / YouTube account via OAuth 2.0.
+      </p>
+
+      <h2>1. Information We Access via Google / YouTube APIs</h2>
+      <p>VideoForge only requests access to your Google account when you explicitly click <strong>Connect YouTube</strong> inside your channel settings, requesting these specific scopes:</p>
+      <ul>
+        <li><code>https://www.googleapis.com/auth/youtube.upload</code> — used solely to upload videos and custom thumbnails that you approve and schedule for publishing to your selected YouTube channel.</li>
+        <li><code>https://www.googleapis.com/auth/youtube.readonly</code> — used solely to identify your linked YouTube channel name/ID and inspect metadata for videos published by VideoForge.</li>
+        <li><code>https://www.googleapis.com/auth/yt-analytics.readonly</code> — used solely to fetch first-party performance metrics (such as views, watch time, and average view duration) for display inside your VideoForge Analytics dashboard.</li>
+      </ul>
+
+      <h2>2. Google API Services User Data Policy (Limited Use Disclosure)</h2>
+      <p>
+        VideoForge’s use and transfer to any other app of information received from Google APIs will adhere to the
+        <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a>,
+        including the Limited Use requirements. Specifically:
+      </p>
+      <ul>
+        <li>We do <strong>not</strong> sell Google or YouTube user data.</li>
+        <li>We do <strong>not</strong> use Google/YouTube user data for advertising, data brokering, or training generalized AI/ML models.</li>
+        <li>We do <strong>not</strong> transfer your Google API data to third parties except as necessary to operate your requested YouTube upload or analytics sync, or as required by law.</li>
+      </ul>
+
+      <h2>3. Account &amp; Application Data Storage and Security</h2>
+      <ul>
+        <li><strong>OAuth Tokens:</strong> Access and refresh tokens received from Google OAuth are encrypted at rest using authenticated encryption (AES-256-GCM) before being stored in your VideoForge database/channel store.</li>
+        <li><strong>Session Authentication:</strong> Administrator dashboard sessions use signed HttpOnly cookies (`SameSite=Lax`) and scrypt-hashed credentials.</li>
+        <li><strong>Retention:</strong> Connected channel tokens and synced analytics remain stored only while your channel remains connected in VideoForge.</li>
+      </ul>
+
+      <h2>4. How to Revoke Access &amp; Delete Data</h2>
+      <p>You can revoke VideoForge’s access to your Google/YouTube data at any time:</p>
+      <ul>
+        <li>Click <strong>Disconnect</strong> on the channel card inside VideoForge Studio (which immediately removes stored encrypted tokens for that channel), and/or</li>
+        <li>Revoke access directly in your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google Account Security Permissions</a>.</li>
+      </ul>
+      <p>Deleting a video or channel inside VideoForge permanently removes associated rendered media files, metadata, and stored channel records.</p>
+
+      <h2>5. Third-Party Services</h2>
+      <p>
+        By using YouTube integration features in VideoForge, you are also subject to the
+        <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.
+      </p>
+
+      <h2>6. Contact</h2>
+      <p>
+        If you have questions about this Privacy Policy or wish to request data deletion, contact the workspace administrator configured for your VideoForge deployment.
+      </p>
+    </article>
+  </div>
+</body>
+</html>

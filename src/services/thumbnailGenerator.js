@@ -1,3 +1,7 @@
+import { scoreTitle } from './youtubeGrowthService.js';
+import { conciseThumbnailText } from './creativeQuality.js';
+import { planThumbnailConcepts, sanitizeCuratedThumbnailText, validateThumbnailConcept } from './thumbnailPlanner.js';
+
 /**
  * Thumbnail and Video Packaging Generator
  *
@@ -12,6 +16,34 @@ function formatTimestamp(seconds) {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+const HASHTAG_STOP_WORDS = new Set([
+  'about', 'after', 'before', 'complete', 'create', 'explained', 'guide', 'happened', 'into',
+  'landscape', 'most', 'publishable', 'shorts', 'short', 'that', 'this', 'titled', 'truth',
+  'using', 'video', 'what', 'when', 'where', 'which', 'with', 'your', 'youtube',
+]);
+
+function stripPromptWrapperForHashtags(value = '') {
+  return String(value || '')
+    .replace(/^create a complete,\s*publishable\s+(?:youtube\s+short|landscape\s+youtube\s+video)\s+titled\s+"[^"]+"/i, '')
+    .split(/\bSCRIPT CONTRACT:/i)[0]
+    .trim();
+}
+
+export function buildVideoHashtags({ title = '', topic = '', niche = '', primaryKeyword = '' } = {}) {
+  const cleanTopic = stripPromptWrapperForHashtags(topic);
+  const phrases = [primaryKeyword, niche, title, cleanTopic];
+  const tags = [];
+  for (const phrase of phrases) {
+    const words = String(phrase).toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu)
+      ?.filter((word) => word.length > 2 && !HASHTAG_STOP_WORDS.has(word)) || [];
+    if (!words.length) continue;
+    const candidate = `#${words.slice(0, 3).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('')}`;
+    if (candidate.length <= 40 && !tags.some((tag) => tag.toLowerCase() === candidate.toLowerCase())) tags.push(candidate);
+    if (tags.length >= 4) break;
+  }
+  return tags.length ? tags : ['#EducationalVideo'];
+}
+
 /**
  * Generate 3 high-CTR thumbnail concepts and a full YouTube distribution package.
  * @param {object} plan The editorial plan.json
@@ -21,53 +53,120 @@ function formatTimestamp(seconds) {
  */
 export function generateVideoPackage(plan, timeline, options = {}) {
   const topic = plan.topic || 'Unknown Topic';
-  const title = plan.title || topic;
+  const metadata = options.metadata || {};
+  const titleCandidates = [...new Set([
+    plan.title,
+    ...(plan.titleOptions || []),
+    ...(metadata.titleOptions || []),
+  ].map((item) => String(item || '').replace(/\s+/g, ' ').trim()).filter(Boolean))]
+    .map((value) => ({ value, score: scoreTitle(value) - (/\bthe truth about\b/i.test(value) ? 20 : 0) - (/!{2,}|\?{2,}/.test(value) ? 8 : 0) }))
+    .sort((left, right) => right.score - left.score);
+  const title = titleCandidates[0]?.value || plan.title || topic;
   const style = plan.style || 'cinematic_dark';
+  const hashtags = buildVideoHashtags({ title, topic, niche: plan.niche || '', primaryKeyword: metadata.primaryKeyword || '' });
 
-  // 1. Generate 3 High-CTR Thumbnail Concepts
-  const thumbnailConcepts = [
+  const hook = plan.scenes?.[0] || {};
+  const payoff = [...(plan.scenes || [])].reverse().find((scene) => ['payoff', 'reveal', 'conclusion'].includes(scene.purpose)) || plan.scenes?.at(-1) || {};
+  const statistic = plan.scenes?.find((scene) => scene.kind === 'statistic' && scene.data?.value);
+  const format = options.format || plan.format || metadata.format || 'landscape';
+  const isHindi = String(plan.language || metadata.language || 'en').toLowerCase().startsWith('hi')
+    || /[\u0900-\u097F]/.test(`${title} ${hook.narration || ''}`);
+  const heroSubject = hook.entity?.name || hook.focus || hook.visual || metadata.thumbnailConcept || topic;
+  const meditation = Boolean(plan.style === 'meditation' || /meditat|breath|sleep|ध्यान|नींद/i.test(`${plan.niche || ''} ${topic}`));
+  const selectedThumbnailHasNoText = meditation && metadata.thumbnailTextMode === 'none';
+  const suppliedOverlayCopy = [metadata.thumbnailOverlayText, ...(metadata.thumbnailCandidates || plan.thumbnailCandidates || [])]
+    .map((candidate) => conciseThumbnailText(typeof candidate === 'string' ? candidate : candidate?.overlayText))
+    .filter(Boolean);
+  const hookText = suppliedOverlayCopy[0]
+    || conciseThumbnailText(hook.text?.headline || hook.emphasis || title)
+    || conciseThumbnailText(topic)
+    || '';
+  const tensionCandidate = suppliedOverlayCopy.find((copy) => copy !== hookText)
+    || conciseThumbnailText(hook.narration || title)
+    || conciseThumbnailText(topic);
+  const tensionText = tensionCandidate && tensionCandidate !== hookText
+    ? tensionCandidate
+    : conciseThumbnailText(topic, { maxWords: 4 }) || hookText;
+  const payoffText = statistic
+    ? conciseThumbnailText(`${statistic.data.value}${statistic.data.suffix || ''} ${statistic.data.label || ''}`, { maxWords: 4 })
+    : conciseThumbnailText(payoff.text?.headline || payoff.emphasis || payoff.narration || title, { maxWords: 4 });
+  const resolvedPayoffText = payoffText || conciseThumbnailText(topic, { maxWords: 4 }) || hookText;
+
+  // 1. Generate 3 High-CTR Thumbnail Concepts with structured fields + validation
+  const baseHook = hook.narration || metadata.spokenHook || title;
+  const rawConcepts = [
     {
       conceptId: 'A_high_contrast_statement',
       style: 'bold_editorial',
-      overlayText: (plan.scenes[0]?.text?.headline || title).split(/\s+/).slice(0, 4).join(' ').toUpperCase(),
-      mainSubject: plan.scenes[0]?.entity?.name || 'Central Hero Element',
-      emotion: 'curiosity',
+      hook: baseHook,
+      thumbnailText: selectedThumbnailHasNoText ? '' : hookText,
+      overlayText: selectedThumbnailHasNoText ? '' : hookText,
+      textMode: selectedThumbnailHasNoText ? 'none' : 'overlay',
+      visualConcept: metadata.thumbnailConcept || hook.visual || `Dramatic close-up reaction showing the real stakes of ${heroSubject}, clean negative space`,
+      primarySubject: heroSubject,
+      mainSubject: heroSubject,
+      emotion: hook.tone || 'curiosity',
+      composition: '16:9 rule-of-thirds subject right, bold mobile-readable text in dark negative space left',
+      layout: 'text_left_subject_right',
       palette: {
-        background: '#0B1020',
+        background: '#080C16',
         text: '#FFFFFF',
-        accent: '#F5C542',
+        accent: '#FFD43B',
       },
-      compositionTip: 'Place subject slightly off-center right, with 3-4 bold words on the left at 72pt+ font.',
+      compositionTip: 'Use one dramatic focal subject on the right with crisp rim lighting and 2-5 punchy words on clean dark left space.',
+      strategicBrief: metadata.thumbnailConcept || null,
     },
     {
-      conceptId: 'B_provocative_question',
-      style: 'mystery_gap',
-      overlayText: `THE TRUTH ABOUT ${topic.split(/\s+/).slice(0, 2).join(' ').toUpperCase()}`,
-      mainSubject: 'Dramatic Cinematic Close-Up',
-      emotion: 'surprise',
+      conceptId: 'B_tension_closeup',
+      style: 'tension_closeup',
+      hook: payoff.narration || baseHook,
+      thumbnailText: tensionText,
+      overlayText: tensionText,
+      textMode: 'overlay',
+      visualConcept: `High-contrast spotlight detail of ${heroSubject} revealing sudden tension and emotional urgency`,
+      primarySubject: heroSubject,
+      mainSubject: heroSubject,
+      emotion: 'tension',
+      composition: '16:9 intense focal subject left, dark uncluttered contrast negative space right',
+      layout: 'text_right_subject_left',
       palette: {
-        background: '#05070E',
-        text: '#F7F8FA',
+        background: '#080912',
+        text: '#FFFFFF',
         accent: '#FF4D4D',
       },
-      compositionTip: 'High contrast vignetted background with large saturated red/white text in top third.',
+      compositionTip: 'Crop tightly around the most expressive subject or story-critical object; place concise text in clean negative space.',
     },
     {
-      conceptId: 'C_stat_proof',
-      style: 'evidence_proof',
-      overlayText: plan.scenes.find((s) => s.kind === 'statistic' && s.data?.value)?.data?.value
-        ? `${plan.scenes.find((s) => s.kind === 'statistic' && s.data?.value).data.value} CHANGED THIS`
-        : 'HOW IT HAPPENED',
-      mainSubject: 'Data Graphic or Blueprint Mockup',
-      emotion: 'urgency',
+      conceptId: 'C_payoff_proof',
+      style: 'payoff_proof',
+      hook: payoff.narration || topic,
+      thumbnailText: resolvedPayoffText,
+      overlayText: resolvedPayoffText,
+      textMode: 'overlay',
+      visualConcept: `Clear single physical proof or turning-point moment around ${payoff.entity?.name || payoff.visual || heroSubject}`,
+      primarySubject: payoff.entity?.name || payoff.focus || payoff.visual || heroSubject,
+      mainSubject: payoff.entity?.name || payoff.focus || payoff.visual || heroSubject,
+      emotion: 'intrigue',
+      composition: '16:9 dominant focal object right, clean dark high-contrast text column left',
+      layout: 'text_left_subject_right',
       palette: {
-        background: '#0F172A',
-        text: '#38BDF8',
-        accent: '#FACC15',
+        background: '#08111F',
+        text: '#FFFFFF',
+        accent: '#38BDF8',
       },
-      compositionTip: 'Clear legible number callout with glowing accent bounding box.',
+      compositionTip: 'Use the clearest evidence or payoff frame with one visual focal point; never add fake charts, interface mockups, or decorative clutter.',
     },
   ];
+  const thumbnailConcepts = rawConcepts.map((item, idx) => ({
+    ...item,
+    validation: validateThumbnailConcept(item, {
+      title,
+      topic,
+      hook: baseHook,
+      language: isHindi ? 'hi' : 'en',
+      existingConcepts: rawConcepts.slice(0, idx),
+    }),
+  }));
 
   // 2. Generate Chapters from Timeline Scenes
   const fps = timeline.fps || 30;
@@ -88,9 +187,14 @@ export function generateVideoPackage(plan, timeline, options = {}) {
     if (!startsSection) return;
     const sceneStartSec = Number.isFinite(scene.from) ? scene.from / fps : 0;
     let chapterTitle = authored.data?.title || authored.text?.headline || authored.title || '';
-    if (index === 0) chapterTitle = 'Hook & Introduction';
-    else if (!chapterTitle && authored.narration) chapterTitle = authored.narration.split(/[.!?]/)[0].split(/\s+/).slice(0, 7).join(' ');
-    if (!chapterTitle) chapterTitle = `Section ${chapters.length + 1}`;
+    if (index === 0) {
+      chapterTitle = meditation
+        ? (isHindi ? 'शुरुआत और गहरी साँस' : 'Arrival & Breath')
+        : (isHindi ? 'शुरुआत' : 'Introduction');
+    } else if (!chapterTitle && authored.narration) {
+      chapterTitle = authored.narration.split(/[.!?।]/)[0].split(/\s+/).slice(0, 7).join(' ');
+    }
+    if (!chapterTitle) chapterTitle = isHindi ? `अध्याय ${chapters.length + 1}` : `Section ${chapters.length + 1}`;
 
     chapters.push({
       time: formatTimestamp(sceneStartSec),
@@ -119,26 +223,157 @@ export function generateVideoPackage(plan, timeline, options = {}) {
     })
     .filter(Boolean);
 
-  // 4. Formatted Description
-  const description = [
-    `${title}\n`,
-    `${plan.script ? plan.script.slice(0, 180) + '...' : ''}\n`,
-    '⏱️ CHAPTERS:',
-    chapters.map((c) => `${c.time} - ${c.title}`).join('\n'),
-    '\n🔍 SOURCES & EVIDENCE:',
-    evidenceSources.length
-      ? evidenceSources.map((e) => `- ${e.name || e.claim || e.speaker}: ${e.reference || e.source || ''}`).join('\n')
-      : '- No externally verified claim sources were recorded for this run.',
-    evidenceSources.length ? '\nSources are recorded for editorial review; automated citation presence is not a substitute for human fact-checking.' : '',
-    '\n#technology #education #documentary #analysis',
-  ].join('\n');
+  // 4. Clean viewer-facing SEO description (never cut mid-word or leak debug disclaimers)
+  const sentences = String(plan.script || '')
+    .split(/(?<=[.!?।])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  let openingSummary = '';
+  for (const sentence of sentences) {
+    if (openingSummary && (openingSummary.length + sentence.length + 1) > 280) break;
+    openingSummary = openingSummary ? `${openingSummary} ${sentence}` : sentence;
+    if (openingSummary.length >= 120) break;
+  }
+  if (!openingSummary && plan.script) {
+    openingSummary = String(plan.script).trim().slice(0, 220).replace(/\s+\S*$/, '');
+  }
+
+  const finalHashtags = format === 'shorts' && !hashtags.some((tag) => /^#shorts$/i.test(tag))
+    ? ['#Shorts', ...hashtags].slice(0, 5)
+    : hashtags;
+  const ctaLine = meditation
+    ? (isHindi ? 'हर दिन शांत ध्यान और सुकून के लिए चैनल को सब्सक्राइब करें।' : 'Subscribe for calming daily guided meditations, sleep journeys, and affirmations.')
+    : (isHindi ? 'अगर यह वीडियो उपयोगी लगा तो लाइक करें और ऐसे ही नए वीडियो के लिए सब्सक्राइब करें।' : 'If this breakdown helped you see things clearly, hit like and subscribe for weekly deep dives.');
+
+  const descriptionParts = [
+    metadata.primaryKeyword ? `${title}\n${metadata.primaryKeyword}` : title,
+    openingSummary,
+    ...(format !== 'shorts' && chapters.length >= 2
+      ? ['', '⏱️ CHAPTERS:', chapters.map((c) => `${c.time} - ${c.title}`).join('\n')]
+      : []),
+    ...(evidenceSources.length
+      ? ['', '🔍 SOURCES & REFERENCES:', evidenceSources.map((e) => `- ${e.name || e.claim || e.speaker}: ${e.reference || e.source || ''}`).join('\n')]
+      : []),
+    '',
+    ctaLine,
+    finalHashtags.join(' '),
+  ].filter((part) => part !== null && part !== undefined && part !== false);
+
+  const description = descriptionParts.join('\n').trim();
 
   return {
     title,
+    format,
+    titleOptions: titleCandidates.slice(0, 5).map((item) => item.value),
+    titleScores: titleCandidates.slice(0, 5),
     topic,
     thumbnails: thumbnailConcepts,
     chapters,
     evidenceSources,
     description,
+    strategy: {
+      trafficStrategy: metadata.trafficStrategy || null,
+      primaryKeyword: metadata.primaryKeyword || null,
+      thumbnailConcept: metadata.thumbnailConcept || null,
+      hashtags,
+    },
+  };
+}
+
+/**
+ * Upgrades videoPackage thumbnails right before rendering using the AI
+ * Thumbnail Concept Planner & validator so text is 2–5 curiosity words,
+ * visuals have one strong focal subject, and generic boilerplate is rejected.
+ */
+export async function enhanceVideoPackageWithThumbnails({
+  videoPackage,
+  plan = {},
+  metadata = {},
+  channelProfile = {},
+  llm,
+  call,
+} = {}) {
+  if (!videoPackage) return videoPackage;
+  const title = videoPackage.title || plan.title || plan.topic || '';
+  const topic = plan.topic || videoPackage.topic || title;
+  const hook = plan.scenes?.[0]?.narration || metadata.spokenHook || '';
+  const language = plan.language || channelProfile?.language || 'en';
+  const meditation = Boolean(
+    channelProfile?.productionDefaults?.contentType === 'meditation'
+    || channelProfile?.contentType === 'meditation'
+    || plan.style === 'meditation'
+    || /meditat|breath|sleep|ध्यान|नींद/i.test(`${plan.niche || ''} ${topic}`),
+  );
+  const audiencePainDesire = (Array.isArray(channelProfile?.audiencePainPoints) ? channelProfile.audiencePainPoints.join('; ') : '')
+    || channelProfile?.targetAudience
+    || '';
+  const emotionalAngle = meditation
+    ? 'deep calm relief and safety'
+    : (plan.scenes?.[0]?.tone || metadata.titleAngle || 'curiosity and immediate stakes');
+
+  const scriptSummary = (plan.scenes || []).map((s) => s.narration).filter(Boolean).slice(0, 4).join(' ').slice(0, 500);
+  const planned = await planThumbnailConcepts({
+    title,
+    topic,
+    hook,
+    scriptSummary,
+    audiencePainDesire,
+    emotionalAngle,
+    niche: plan.niche || channelProfile?.niche || '',
+    language,
+    meditation,
+    metadata,
+    existing: videoPackage.thumbnails || [],
+    ...(llm !== undefined ? { llm } : {}),
+    ...(call !== undefined ? { call } : {}),
+  });
+
+  // Only keep explicit manual/user-edited custom overlayText when the user
+  // deliberately edited packaging AND it satisfies strict click/curiosity rules.
+  const isHindiManual = String(language || 'en').toLowerCase().startsWith('hi') || /[\u0900-\u097F]/.test(`${title} ${metadata.thumbnailOverlayText || ''}`);
+  const manualOverride = metadata.packagingEdited && metadata.thumbnailOverlayText
+    ? sanitizeCuratedThumbnailText(metadata.thumbnailOverlayText, { maxWords: isHindiManual ? 7 : 5, maxCharacters: isHindiManual ? 44 : 34, language })
+    : '';
+  const manualOverrideCheck = manualOverride
+    ? validateThumbnailConcept({ ...planned[0], thumbnailText: manualOverride, overlayText: manualOverride }, { title, topic, hook, language, meditation })
+    : null;
+
+  const merged = planned.map((concept, index) => {
+    const existing = videoPackage.thumbnails?.[index] || {};
+    const useManual = index === 0 && manualOverrideCheck?.valid;
+    const text = concept.textMode === 'none'
+      ? ''
+      : (useManual ? manualOverride : concept.thumbnailText);
+    return {
+      ...existing,
+      conceptId: existing.conceptId || ['A_high_contrast_statement', 'B_tension_closeup', 'C_payoff_proof'][index],
+      style: existing.style || ['bold_editorial', 'tension_closeup', 'payoff_proof'][index],
+      thumbnailStyle: concept.thumbnailStyle || existing.thumbnailStyle || (meditation ? 'calm_meditation' : ['emotional', 'conceptual', 'minimalist_bold'][index]),
+      hook: concept.hook,
+      thumbnailText: text,
+      overlayText: text,
+      textMode: concept.textMode,
+      visualConcept: concept.visualConcept,
+      strategicBrief: concept.visualConcept,
+      primarySubject: concept.primarySubject,
+      mainSubject: concept.primarySubject,
+      emotion: concept.emotion,
+      composition: concept.composition,
+      layout: concept.layout,
+      palette: concept.palette || existing.palette,
+      compositionTip: concept.composition,
+      validation: concept.validation,
+      qualityScore: concept.qualityScore || null,
+    };
+  });
+
+  return {
+    ...videoPackage,
+    format: videoPackage.format || plan.format || metadata.format || 'landscape',
+    thumbnails: merged,
+    strategy: {
+      ...(videoPackage.strategy || {}),
+      thumbnailConcept: merged[0]?.visualConcept || videoPackage.strategy?.thumbnailConcept || null,
+    },
   };
 }

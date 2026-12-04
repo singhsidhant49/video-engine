@@ -50,6 +50,40 @@ function numberToWords(raw) {
 }
 
 const SUFFIX_WORDS = { '%': ['percent'], k: ['thousand'], m: ['million'], b: ['billion'], bn: ['billion'], t: ['trillion'], x: ['times'] };
+const HINDI_TOKEN_EQUIVALENTS = new Map([
+  ['प्रतिशत', 'percent'],
+  ['रुपये', 'rupees'],
+  ['रुपए', 'rupees'],
+  ['रुपया', 'rupees'],
+  ['डॉलर', 'dollars'],
+  ['पाउंड', 'pounds'],
+  ['यूरो', 'euros'],
+  ['गुना', 'times'],
+  ['दशमलव', 'point'],
+  ['साइकोलॉजी', 'psychology'],
+  ['न्यूरोसाइंस', 'neuroscience'],
+  ['डोपामीन', 'dopamine'],
+  ['एंग्ज़ायटी', 'anxiety'],
+  ['मेडिटेशन', 'meditation'],
+  ['मोटिवेशन', 'motivation'],
+  ['डिसिप्लिन', 'discipline'],
+  ['पर्सनैलिटी', 'personality'],
+  ['आइडेंटिटी', 'identity'],
+  ['प्रोडक्टिविटी', 'productivity'],
+  ['माइंडसेट', 'mindset'],
+  ['रूटीन', 'routine'],
+  ['फोकस', 'focus'],
+  ['स्ट्रेस', 'stress'],
+  ['स्लीप', 'sleep'],
+  ['ब्रेन', 'brain'],
+  ['सिस्टम', 'system'],
+  ['साइंस', 'science'],
+  ['रिसर्च', 'research'],
+  ['क्लैरिटी', 'clarity'],
+  ['फॉलो', 'follow'],
+  ['हैबिट', 'habit'],
+  ['हैबिट्स', 'habits'],
+]);
 
 /** Normalise one raw token into zero or more comparable lowercase word tokens. */
 export function normalizeToken(raw) {
@@ -57,17 +91,17 @@ export function normalizeToken(raw) {
   if (!s) return [];
   const out = [];
   for (let part of s.split(/[-–—/]+/)) {
-    part = part.replace(/^[^\p{L}\p{N}$£€]+|[^\p{L}\p{N}%]+$/gu, '');
+    part = part.replace(/^[^\p{L}\p{M}\p{N}$₹£€]+|[^\p{L}\p{M}\p{N}%]+$/gu, '');
     if (!part) continue;
-    const currency = /^[$£€]/.test(part) ? { $: 'dollars', '£': 'pounds', '€': 'euros' }[part[0]] : null;
+    const currency = /^[$₹£€]/.test(part) ? { $: 'dollars', '₹': 'rupees', '£': 'pounds', '€': 'euros' }[part[0]] : null;
     if (currency) part = part.slice(1);
     const m = /^(\d[\d,]*(?:\.\d+)?)(%|k|m|bn|b|t|x|s|st|nd|rd|th)?$/.exec(part);
     if (m) {
       out.push(...numberToWords(m[1]));
       if (m[2] && SUFFIX_WORDS[m[2]]) out.push(...SUFFIX_WORDS[m[2]]);
     } else {
-      const letters = part.replace(/'/g, '').replace(/[^\p{L}\p{N}]/gu, '');
-      if (letters) out.push(letters);
+      const letters = part.replace(/'/g, '').replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+      if (letters) out.push(HINDI_TOKEN_EQUIVALENTS.get(letters) || letters);
     }
     if (currency) out.push(currency);
   }
@@ -79,8 +113,8 @@ export function tokenizeScript(text) {
   const words = [];
   let sentence = 0;
   for (const raw of String(text || '').split(/\s+/).filter(Boolean)) {
-    const trailing = (/[.,!?;:…—–]+["'”’)]*$/.exec(raw) || [''])[0];
-    const endsSentence = /[.!?…]/.test(trailing);
+    const trailing = (/[.,!?;:\u0964\u0965…—–]+["'”’)]*$/.exec(raw) || [''])[0];
+    const endsSentence = /[.!?\u0964\u0965…]/.test(trailing);
     const endsPhrase = endsSentence || /[,;:—–]/.test(trailing);
     words.push({ index: words.length, text: raw, norm: normalizeToken(raw), sentence, endsSentence, endsPhrase });
     if (endsSentence) sentence += 1;
@@ -237,20 +271,122 @@ export function alignScriptToTranscript(scriptWords, transcript, duration) {
   return timed;
 }
 
+/**
+ * Estimate timing directly against measured per-sentence/chunk Kokoro WAV speech bounds
+ * using sequence alignment against segment text so normalized TTS expansions never shift boundaries.
+ */
+export function estimateTimingFromSegments(scriptWords, segments = [], duration = 0) {
+  if (!Array.isArray(segments) || !segments.length || !scriptWords.length) {
+    return estimateTiming(scriptWords, duration);
+  }
+
+  // Align flattened normalized script tokens to flattened segment text tokens
+  // instead of slicing by raw ratio, so "$25" -> "25 dollars" or Hindi expansions stay locked.
+  const A = [], aOwner = [];
+  scriptWords.forEach((w, wi) => {
+    const norm = w.norm?.length ? w.norm : normalizeToken(w.text);
+    for (const t of norm) {
+      A.push(t);
+      aOwner.push(wi);
+    }
+  });
+  const B = [], bSeg = [];
+  segments.forEach((seg, sIdx) => {
+    for (const rawTok of String(seg?.text || '').trim().split(/\s+/).filter(Boolean)) {
+      for (const tok of normalizeToken(rawTok)) {
+        B.push(tok);
+        bSeg.push(sIdx);
+      }
+    }
+  });
+
+  const wordSegIdx = new Int32Array(scriptWords.length).fill(-1);
+  if (A.length && B.length) {
+    const pairs = alignTokens(A, B);
+    for (let a = 0; a < A.length; a++) {
+      const b = pairs[a];
+      if (b >= 0 && wordSegIdx[aOwner[a]] < 0) {
+        wordSegIdx[aOwner[a]] = bSeg[b];
+      }
+    }
+  }
+
+  // Fill unmatched words monotonically between matched segment neighbors.
+  let hasAnyMatch = wordSegIdx.some((s) => s >= 0);
+  if (!hasAnyMatch) {
+    for (let i = 0; i < scriptWords.length; i++) {
+      wordSegIdx[i] = Math.min(segments.length - 1, Math.floor((i * segments.length) / scriptWords.length));
+    }
+  } else {
+    let prevSeg = 0;
+    for (let i = 0; i < scriptWords.length; i++) {
+      if (wordSegIdx[i] >= 0) {
+        wordSegIdx[i] = Math.max(prevSeg, wordSegIdx[i]);
+        prevSeg = wordSegIdx[i];
+      } else {
+        let nextMatchedSeg = prevSeg;
+        let runEnd = i;
+        while (runEnd < scriptWords.length && wordSegIdx[runEnd] < 0) runEnd++;
+        if (runEnd < scriptWords.length) nextMatchedSeg = Math.max(prevSeg, wordSegIdx[runEnd]);
+        for (let k = i; k < runEnd; k++) {
+          const frac = runEnd > i ? (k - i) / (runEnd - i) : 0;
+          wordSegIdx[k] = Math.min(segments.length - 1, Math.round(prevSeg + (nextMatchedSeg - prevSeg) * frac));
+        }
+        i = runEnd - 1;
+      }
+    }
+  }
+
+  const buckets = Array.from({ length: segments.length }, () => []);
+  for (let i = 0; i < scriptWords.length; i++) {
+    const sIdx = Math.max(0, Math.min(segments.length - 1, wordSegIdx[i]));
+    buckets[sIdx].push(scriptWords[i]);
+  }
+
+  const timed = [];
+  for (let sIdx = 0; sIdx < segments.length; sIdx++) {
+    const slice = buckets[sIdx];
+    if (!slice.length) continue;
+    const seg = segments[sIdx];
+    const segStart = Math.max(0, Number(seg.speechStartSec ?? seg.startSec ?? 0));
+    const segEnd = Math.max(segStart + 0.08, Math.min(duration || Number.MAX_SAFE_INTEGER, Number(seg.speechEndSec ?? seg.endSec ?? segStart + 0.5)));
+    const segDuration = Math.max(0.08, segEnd - segStart);
+    const weights = slice.map((w) => Math.max(2, w.text.replace(/[^\p{L}\p{M}\p{N}]/gu, '').length) + (w.endsSentence ? 4 : w.endsPhrase ? 2 : 1));
+    const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
+
+    let cursor = segStart;
+    for (let k = 0; k < slice.length; k++) {
+      const span = (segDuration * weights[k]) / totalWeight;
+      const start = timed.length ? Math.max(timed.at(-1).end, cursor) : cursor;
+      const end = Math.max(start + 0.04, Math.min(duration || segEnd, cursor + span * 0.88));
+      timed.push({ ...slice[k], start, end, matched: false });
+      cursor += span;
+    }
+  }
+
+  return timed;
+}
+
 /** Estimate timing with no transcript at all (last resort): character-weighted, pauses at punctuation. */
 export function estimateTiming(scriptWords, duration) {
+  const usableDuration = duration > 1.2 ? Math.max(0.5, duration - 0.35) : duration;
   const weights = scriptWords.map((w) => Math.max(2, w.text.replace(/[^\p{L}\p{N}]/gu, '').length) + (w.endsSentence ? 6 : w.endsPhrase ? 3 : 1));
   const total = weights.reduce((s, x) => s + x, 0) || 1;
   let cursor = 0;
   return scriptWords.map((w, i) => {
-    const len = (duration * weights[i]) / total;
-    const out = { ...w, start: cursor, end: cursor + len * 0.8, matched: false };
+    const len = (usableDuration * weights[i]) / total;
+    const out = { ...w, start: cursor, end: cursor + len * 0.82, matched: false };
     cursor += len;
     return out;
   });
 }
 
-const WEAK_ENDINGS = new Set(['a', 'an', 'the', 'of', 'to', 'and', 'in', 'on', 'for', 'with', 'at', 'by', 'or', 'but', 'that', 'is', 'as']);
+const WEAK_ENDINGS = new Set([
+  'a', 'an', 'the', 'of', 'to', 'and', 'in', 'on', 'for', 'with', 'at', 'by', 'or', 'but', 'that', 'is', 'as',
+  'का', 'की', 'के', 'में', 'से', 'को', 'पर', 'और', 'या', 'कि', 'तो',
+  'है', 'हैं', 'था', 'थे', 'थी', 'हूँ', 'हो', 'कर', 'गया', 'गई', 'गए',
+  'सकता', 'सकते', 'सकती', 'रहा', 'रही', 'रहे', 'ही', 'भी', 'जब', 'अगर',
+]);
 
 /**
  * Group timed words into caption chunks on phrase boundaries.
@@ -259,13 +395,30 @@ const WEAK_ENDINGS = new Set(['a', 'an', 'the', 'of', 'to', 'and', 'in', 'on', '
 export function buildCaptionChunks(words, fps, { maxWords = 4, maxChars = 28 } = {}) {
   const chunks = [];
   let cur = [];
-  const flush = () => { if (cur.length) chunks.push(cur); cur = []; };
+  const flush = () => {
+    if (!cur.length) return;
+    // Prevent a lonely 1-word trailing verb/auxiliary chunk (like Hindi "हैं।") when continuous with previous chunk.
+    if (cur.length === 1 && chunks.length > 0) {
+      const prev = chunks[chunks.length - 1];
+      const prevLast = prev[prev.length - 1];
+      const only = cur[0];
+      const gap = only.start - prevLast.end;
+      const mergedChars = [...prev, only].map((x) => x.text).join(' ').length;
+      if (!prevLast.endsSentence && !prevLast.endsPhrase && gap <= 0.35 && mergedChars <= maxChars + 10) {
+        prev.push(only);
+        cur = [];
+        return;
+      }
+    }
+    chunks.push(cur);
+    cur = [];
+  };
   for (let i = 0; i < words.length; i++) {
     const raw = words[i];
     const w = {
       ...raw,
       text: raw.text || raw.word || '',
-      norm: raw.norm || [String(raw.text || raw.word || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')],
+      norm: raw.norm || [String(raw.text || raw.word || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '')],
     };
     cur.push(w);
     const chars = cur.map((x) => x.text).join(' ').length;
@@ -283,7 +436,7 @@ export function buildCaptionChunks(words, fps, { maxWords = 4, maxChars = 28 } =
   return chunks.map((c, i) => {
     const next = chunks[i + 1];
     const startFrame = Math.round(c[0].start * fps);
-    const naturalEnd = Math.round((c[c.length - 1].end + 0.45) * fps);
+    const naturalEnd = Math.round((c[c.length - 1].end + 0.18) * fps);
     const endFrame = next ? Math.min(naturalEnd, Math.round(next[0].start * fps)) : naturalEnd;
     return {
       id: i,

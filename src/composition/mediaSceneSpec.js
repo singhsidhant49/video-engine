@@ -26,8 +26,11 @@ export function normalizeMediaAnalysis(asset, format = 'landscape') {
   const unknownFields = [];
   const values = { dimensions: width && height, aspectRatio: width && height, focalPoint, subjectBounds, faceBounds: asset?.faceBounds, negativeSpaceRegions: asset?.negativeSpaceRegions, cropSlack: asset?.cropSlack, visualBusyness: asset?.visualBusyness, motionPresent: asset?.motionPresent, evidenceStrength: asset?.evidenceStrength };
   Object.entries(values).forEach(([key, value]) => { if (value == null) unknownFields.push(key); });
+  const inferredVideo = asset?.type === 'video'
+    || asset?.mediaType === 'video'
+    || /\.(mp4|mov|webm|m4v)(?:$|\?)/i.test(String(asset?.src || asset?.localPath || ''));
   return {
-    assetId: String(asset?.id || asset?.assetId || asset?.src || 'unknown_asset'), type: asset?.type === 'video' ? 'video' : 'image', src: String(asset?.src || asset?.localPath || ''),
+    assetId: String(asset?.id || asset?.assetId || asset?.src || 'unknown_asset'), type: inferredVideo ? 'video' : 'image', src: String(asset?.src || asset?.localPath || ''),
     dimensions: { width, height }, aspectRatio: width && height ? width / height : null,
     orientation: width && height ? width / height > 1.08 ? 'landscape' : width / height < .92 ? 'portrait' : 'square' : 'unknown',
     focalPoint, subjectBounds, faceBounds: (asset?.faceBounds || []).map(rect).filter(Boolean), protectedRegions,
@@ -35,13 +38,15 @@ export function normalizeMediaAnalysis(asset, format = 'landscape') {
     negativeSpaceRegions: (asset?.negativeSpaceRegions || []).map(rect).filter(Boolean), cropFitness: score == null ? null : clamp01(score),
     cropSlack: asset?.cropSlack ? { x: clamp01(asset.cropSlack.x), y: clamp01(asset.cropSlack.y) } : null,
     visualBusyness: asset?.visualBusyness == null ? null : clamp01(asset.visualBusyness), qualityTier,
-    motionPresent: asset?.motionPresent ?? (asset?.type === 'video' ? true : null), evidenceStrength: asset?.evidenceStrength == null ? null : clamp01(asset.evidenceStrength),
+    motionPresent: asset?.motionPresent ?? (inferredVideo ? true : null), evidenceStrength: asset?.evidenceStrength == null ? null : clamp01(asset.evidenceStrength),
     videoTrim: asset?.videoTrim ? {
       startTime: Number(asset.videoTrim.startTime) || 0,
       endTime: Number(asset.videoTrim.endTime) || 0,
       score: asset.videoTrim.score != null ? clamp01(asset.videoTrim.score) : undefined,
       reason: asset.videoTrim.reason || undefined,
     } : undefined,
+    playbackRate: asset?.playbackRate != null ? Number(asset.playbackRate) : undefined,
+    loopTransitionFrames: asset?.loopTransitionFrames != null ? Number(asset.loopTransitionFrames) : undefined,
     editorialJudgment: asset?.editorialJudgment || undefined,
     unknownFields,
   };
@@ -162,16 +167,35 @@ export function normalizeMediaSceneSpec({ shot, editorialPlan = null, overlay = 
     || (strategy === 'LAYERED_MEDIA' && consecutiveLayered > 1);
 
   const nativeVideo = primary.type === 'video' && primary.motionPresent !== false;
-  let cameraIntent = nativeVideo || role === 'EVIDENCE' ? 'STATIC' : shot?.presentation?.cameraMove === 'detailCrop' || role === 'DETAIL' ? 'DETAIL_CROP'
-    : shot?.presentation?.cameraMove === 'pan' ? 'FOCAL_PAN' : ['subtlePush', 'push'].includes(shot?.presentation?.cameraMove) ? 'SUBTLE_PUSH'
-      : ['subtlePull', 'pull'].includes(shot?.presentation?.cameraMove) ? 'SUBTLE_PULL' : 'STATIC';
-  if (cameraIntent !== 'STATIC' && ((primary.dimensions.width || 0) < (format === 'shorts' ? 800 : 1280) || primary.qualityTier === 'FALLBACK')) {
+  const authoredCamera = shot?.presentation?.cameraMove;
+  const cameraMap = {
+    panLeft: 'PAN_LEFT', panRight: 'PAN_RIGHT',
+    pan: primary.focalPoint?.x >= .5 ? 'PAN_RIGHT' : 'PAN_LEFT',
+    panUp: primary.focalPoint?.x >= .5 ? 'PAN_RIGHT' : 'PAN_LEFT',
+    panDown: primary.focalPoint?.x >= .5 ? 'PAN_RIGHT' : 'PAN_LEFT',
+    drift: primary.focalPoint?.x >= .5 ? 'PAN_RIGHT' : 'PAN_LEFT',
+    parallax: primary.focalPoint?.x >= .5 ? 'PAN_RIGHT' : 'PAN_LEFT',
+    detailCrop: 'SUBTLE_PUSH', detailReveal: 'SUBTLE_PUSH',
+    subtlePush: 'SUBTLE_PUSH', push: 'SUBTLE_PUSH', slowZoomIn: 'SUBTLE_PUSH',
+    subtlePull: 'SUBTLE_PULL', pull: 'SUBTLE_PULL', slowZoomOut: 'SUBTLE_PULL',
+    static: 'STATIC',
+  };
+  const autoCamera = role === 'DETAIL'
+    ? 'SUBTLE_PUSH'
+    : role === 'establishing'
+      ? 'SUBTLE_PULL'
+      : (format === 'shorts' || role === 'context' || role === 'subject')
+        ? (((parseInt((shot?.id || shot?.storyboardShotId || '').replace(/\D/g, '') || '1', 10) % 2) === 1) ? 'SUBTLE_PUSH' : 'SUBTLE_PULL')
+        : 'STATIC';
+
+  let cameraIntent = nativeVideo || role === 'EVIDENCE' ? 'STATIC'
+    : (cameraMap[authoredCamera] || cameraMap[shot?.cameraMove] || cameraMap[shot?.move?.type] || autoCamera);
+  if (cameraIntent !== 'STATIC' && ((primary.dimensions.width || 0) < (format === 'shorts' ? 512 : 640) || primary.qualityTier === 'FALLBACK')) {
     cameraIntent = 'STATIC';
   }
 
   let cameraReason = 'STATIC_HOLD';
-  if (cameraIntent === 'DETAIL_CROP') cameraReason = 'MOVE_TO_DETAIL';
-  else if (cameraIntent === 'FOCAL_PAN') cameraReason = 'FOLLOW_SUBJECT';
+  if (['PAN_LEFT', 'PAN_RIGHT'].includes(cameraIntent)) cameraReason = 'FOLLOW_SUBJECT';
   else if (cameraIntent === 'SUBTLE_PUSH') cameraReason = 'INTENSIFY_FOCUS';
   else if (cameraIntent === 'SUBTLE_PULL') cameraReason = 'REVEAL_CONTEXT';
 
@@ -182,8 +206,13 @@ export function normalizeMediaSceneSpec({ shot, editorialPlan = null, overlay = 
     primaryAssetId: primary.assetId, supportingAssetIds: assets.slice(1).map((a) => a.assetId), subjectIntent: shot.visualConcept || 'Preserve the primary subject',
     evidenceIntent: role === 'EVIDENCE' ? 'Preserve authentic source framing and attribution.' : 'Support the narrated claim without overstating evidence.',
     textNeed: need, annotationNeed: overlay?.annotation || overlay?.label && role === 'DETAIL' ? 'LABEL' : 'NONE', cameraIntent,
+    cameraMagnitude: cameraIntent === 'STATIC' ? 0 : ['PAN_LEFT', 'PAN_RIGHT'].includes(cameraIntent) ? .03 : .06,
     cameraReason,
-    transitionIntent: { entry: 'CUT', exit: 'CUT', anchor: shot.transitionAnchor || null },
+    transitionIntent: {
+      entry: shot.transitionPolicy === 'SHORT_DISSOLVE' ? 'SHORT_DISSOLVE' : 'CUT',
+      exit: 'CUT',
+      anchor: shot.transitionAnchor || null,
+    },
     durationIntent: { durationInFrames, rationale: ['narration_span', assets.length > 1 ? 'visual_novelty' : 'asset_complexity', need !== 'NONE' ? 'text_read_time' : 'clean_hold'] },
     imageChangeReason: role === 'MONTAGE' ? 'montageProgression' : ({ EVIDENCE: 'newEvidence', DETAIL: 'newDetail', CONTEXT: 'newLocation' })[role] || 'newIdea',
     strategy, captionPosition,
@@ -193,4 +222,3 @@ export function normalizeMediaSceneSpec({ shot, editorialPlan = null, overlay = 
     visibleNeed: shot?.visibleNeed || undefined,
   });
 }
-

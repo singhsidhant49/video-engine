@@ -57,9 +57,16 @@ test('caption collision is solved by alternate caption geometry', () => {
 test('camera path is explicit, subtle, and swept during preflight', () => {
   const result = compile({ cameraMove: 'subtlePush' });
   assert.equal(result.mediaSceneSpec.cameraIntent, 'SUBTLE_PUSH');
-  assert.equal(result.solvedScene.cameraPaths.media_primary.end.scale, 1.025);
+  assert.equal(result.solvedScene.cameraPaths.media_primary.end.scale, 1.04);
+  assert.ok(result.solvedScene.cameraPaths.media_primary.end.scale - result.solvedScene.cameraPaths.media_primary.start.scale >= 0.03);
+  assert.ok(result.solvedScene.cameraPaths.media_primary.end.scale - result.solvedScene.cameraPaths.media_primary.start.scale <= 0.0401);
   assert.ok(result.motionPlan.tracks.some((track) => track.property === 'cameraScale'));
   assert.ok(result.preflight.sweptBounds.media_primary);
+  assert.equal(result.preflight.issues.some((issue) => issue.code === 'insufficient_final_hold'), false);
+  const settle = result.motionPlan.lifecycle.find((phase) => phase.phase === 'SETTLE');
+  assert.ok(settle.endFrame - settle.startFrame >= result.motionPlan.frameQuality.minimumFinalHold);
+  const cameraTrack = result.motionPlan.tracks.find((track) => track.property === 'cameraScale');
+  assert.equal(cameraTrack.endFrame, result.motionPlan.durationInFrames - 1);
 });
 
 test('video preserves focal position and native motion without synthetic camera', () => {
@@ -127,4 +134,15 @@ test('media diagnostics track solved/fallback, role, layout, camera, caption and
   const diagnostics = buildMediaCompositionDiagnostics({ shots: [{ family: 'image', renderMode: 'solved', mediaSceneSpecId: result.mediaSceneSpec.shotId, asset: baseAsset() }, { family: 'image', renderMode: 'legacy', asset: baseAsset({ id: 'bad' }) }], mediaSceneSpecs: { [result.mediaSceneSpec.shotId]: result.mediaSceneSpec }, visualQualityReviews: { one: result.visualQuality }, compositionFallbacks: [{ representation: 'media' }] });
   assert.equal(diagnostics.solvedMediaCount, 1); assert.equal(diagnostics.legacyFallbackCount, 1);
   assert.equal(diagnostics.mediaRoleDistribution.HERO, 1); assert.equal(Object.values(diagnostics.qualityVerdicts).reduce((sum, value) => sum + value, 0), 1);
+});
+
+test('reused mp4 video assets missing explicit type still normalize and solve as video media', () => {
+  const analysis = normalizeMediaAnalysis({ id: 'reused-mp4', src: 'assets/scene_001_shot_02_a.mp4', width: 720, height: 1280 }, 'shorts');
+  assert.equal(analysis.type, 'video');
+  assert.equal(analysis.motionPresent, true);
+  const compiled = compile({
+    format: 'shorts',
+    asset: { id: 'reused-mp4', src: 'assets/scene_001_shot_02_a.mp4', width: 720, height: 1280, cropFitness: 0.85, videoTrim: { startTime: 0, endTime: 3 } },
+  });
+  assert.equal(compiled.solvedScene.mediaGeometry.media_primary.mediaType, 'video');
 });
