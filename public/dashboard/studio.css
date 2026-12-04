@@ -76,6 +76,20 @@ button, a { transition: all 0.16s ease; }
   color: #fff;
 }
 
+.brand-lockup {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.brand-logo-img {
+  height: 36px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  display: block;
+}
+
 .brand-mark-img {
   width: 38px;
   height: 38px;
