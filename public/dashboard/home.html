@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>VideoForge — Autonomous YouTube Video Production Studio</title>
+  <link rel="icon" type="image/png" href="/dashboard/videoforge-logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/dashboard/studio.css">
+  <style>
+    .public-wrap { max-width: 980px; margin: 0 auto; padding: 32px 24px 64px; }
+    .public-nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 36px; flex-wrap: wrap; }
+    .public-brand { display: inline-flex; align-items: center; gap: 12px; color: var(--text); text-decoration: none; font-family: Manrope, sans-serif; font-weight: 800; font-size: 20px; }
+    .public-brand img { width: 42px; height: 42px; border-radius: 12px; object-fit: cover; box-shadow: 0 10px 24px rgba(124, 92, 255, 0.32); }
+    .public-links { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+    .public-links a { color: var(--text-soft); text-decoration: none; font-size: 14px; font-weight: 500; }
+    .public-links a:hover { color: var(--text); }
+    .public-hero { background: linear-gradient(145deg, rgba(124, 92, 255, 0.14), rgba(17, 24, 36, 0.94)); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 36px; margin-bottom: 24px; }
+    .public-hero h1 { font-family: Manrope, sans-serif; font-size: clamp(28px, 4vw, 40px); line-height: 1.15; margin: 10px 0 14px; }
+    .public-hero p { color: var(--text-soft); font-size: 16px; line-height: 1.65; max-width: 720px; margin: 0 0 22px; }
+    .public-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin-bottom: 28px; }
+    .public-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); padding: 20px; }
+    .public-card h2 { font-family: Manrope, sans-serif; font-size: 17px; margin: 0 0 8px; }
+    .public-card p { color: var(--muted); font-size: 14px; line-height: 1.6; margin: 0; }
+    .public-foot { border-top: 1px solid var(--line); padding-top: 20px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
+    .public-foot a { color: var(--text-soft); text-decoration: none; margin-right: 16px; }
+    .public-foot a:hover { color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="public-wrap">
+    <header class="public-nav">
+      <a class="public-brand" href="/home">
+        <img src="/dashboard/videoforge-logo.png" alt="VideoForge logo">
+        <span>VideoForge</span>
+      </a>
+      <nav class="public-links" aria-label="Public navigation">
+        <a href="/home">Home</a>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+        <a class="button primary sm" href="/dashboard/overview">Open Studio</a>
+      </nav>
+    </header>
+
+    <section class="public-hero">
+      <p class="eyebrow">YOUTUBE CREATOR AUTOMATION STUDIO</p>
+      <h1>Script, voiceover, visuals, and scheduled YouTube publishing in one studio.</h1>
+      <p>
+        VideoForge helps creators plan original YouTube Shorts and long-form videos, generate voiceovers and synchronized captions,
+        assemble high-resolution visuals and thumbnails, and optionally connect their own YouTube channels via Google OAuth to sync
+        first-party analytics and publish approved videos on schedule.
+      </p>
+      <div class="hero-actions">
+        <a class="button primary" href="/dashboard/overview">Sign in to VideoForge Studio</a>
+        <a class="button secondary" href="/privacy">Read Privacy Policy</a>
+      </div>
+    </section>
+
+    <section class="public-grid" aria-label="Application capabilities and Google API data usage">
+      <article class="public-card">
+        <h2>1. End-to-End Video Production</h2>
+        <p>Generate topic ideas, structured scripts, natural voiceovers, word-synced subtitles, thumbnails, and MP4 renders for 9:16 Shorts and 16:9 long-form videos.</p>
+      </article>
+      <article class="public-card">
+        <h2>2. Scheduled Channel Publishing</h2>
+        <p>When you explicitly connect a YouTube channel via Google OAuth (`youtube.upload`), VideoForge uploads your approved MP4, metadata, and custom thumbnail directly to your channel.</p>
+      </article>
+      <article class="public-card">
+        <h2>3. First-Party Channel Analytics</h2>
+        <p>Using read-only YouTube Data (`youtube.readonly`) and YouTube Analytics (`yt-analytics.readonly`), VideoForge displays views, watch time, and retention metrics inside your private workspace.</p>
+      </article>
+    </section>
+
+    <footer class="public-foot">
+      <div>
+        <a href="/home">Home</a>
+        <a href="/privacy">Privacy Policy</a>
+        <a href="/terms">Terms of Service</a>
+      </div>
+      <span>VideoForge Studio · Google API Services User Data Policy Compliant</span>
+    </footer>
+  </div>
+</body>
+</html>

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>VideoForge Studio</title>
+  <link rel="icon" type="image/png" href="/dashboard/videoforge-logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
@@ -14,7 +15,7 @@
 <body>
   <div class="app-shell">
     <aside class="sidebar">
-      <a class="brand" href="/dashboard/overview"><span class="brand-mark">V</span><span>VideoForge<small>AUTONOMOUS STUDIO</small></span></a>
+      <a class="brand" href="/dashboard/overview"><img src="/dashboard/videoforge-logo.png" alt="VideoForge" class="brand-mark-img"><span>VideoForge<small>AUTONOMOUS STUDIO</small></span></a>
       <nav aria-label="Studio navigation">
         <a data-page="overview" href="/dashboard/overview"><span class="nav-ico">⌂</span>Overview</a>
         <a data-page="calendar" href="/dashboard/calendar"><span class="nav-ico">◷</span>Calendar</a>
@@ -26,6 +27,7 @@
         <a data-page="settings" href="/dashboard/settings"><span class="nav-ico">⚙</span>Settings</a>
       </nav>
       <div class="sidebar-foot"><span id="healthDot" class="status-dot"></span><div><strong id="healthText">Checking service</strong><small id="workerText">Connecting…</small></div></div>
+      <div class="sidebar-legal"><a href="/home">Home</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></div>
     </aside>
 
     <main>
@@ -459,7 +461,10 @@
         <div class="form-grid"><label class="field wide"><span>Email</span><input id="loginEmail" type="email" autocomplete="username" required autofocus></label><label class="field wide"><span>Password</span><input id="loginPassword" type="password" autocomplete="current-password" required></label></div>
         <p id="loginError" class="error-text"></p>
       </div>
-      <div class="dialog-actions"><button id="loginButton" class="button primary" type="submit">Sign in</button></div>
+      <div class="dialog-actions" style="justify-content:space-between;align-items:center">
+        <span class="muted" style="font-size:12px"><a href="/privacy" style="color:var(--accent-2);text-decoration:none">Privacy Policy</a> · <a href="/terms" style="color:var(--accent-2);text-decoration:none">Terms of Service</a></span>
+        <button id="loginButton" class="button primary" type="submit">Sign in</button>
+      </div>
     </form>
   </dialog>
 

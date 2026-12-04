@@ -94,7 +94,7 @@ if (youtubePublisher) app.get('/oauth/youtube/callback', async (req, res) => {
   try {
     if (req.query.error) throw Object.assign(new Error('YouTube authorization was denied'), { status: 400 });
     await youtubePublisher.handleCallback({ code: String(req.query.code || ''), state: String(req.query.state || '') });
-    res.type('html').send('<!doctype html><meta charset="utf-8"><title>YouTube connected</title><body style="font-family:system-ui;padding:3rem;background:#101114;color:#f8f8f2"><h1>YouTube connected</h1><p>You can close this window and return to FrameForge.</p>');
+    res.type('html').send('<!doctype html><meta charset="utf-8"><title>YouTube connected</title><body style="font-family:system-ui;padding:3rem;background:#101114;color:#f8f8f2"><h1>YouTube connected</h1><p>You can close this window and return to VideoForge.</p>');
   } catch (error) {
     res.status(error.status || 500).type('html').send(`<!doctype html><meta charset="utf-8"><title>Connection failed</title><body style="font-family:system-ui;padding:3rem"><h1>Connection failed</h1><p>${String(error.message || 'Unknown error').replace(/[&<>"']/g, '')}</p>`);
   }
@@ -212,6 +212,17 @@ app.get('/api/renders', process.env.NODE_ENV === 'production' ? apiAuth : (req, 
   } catch (err) {
     res.json({ videos: [] });
   }
+});
+
+// Public Google OAuth verification pages (no authentication required).
+app.get(['/home', '/dashboard/home.html'], (req, res) => {
+  res.sendFile(path.join(config.publicDir, 'dashboard', 'home.html'));
+});
+app.get(['/privacy', '/privacy-policy', '/dashboard/privacy.html'], (req, res) => {
+  res.sendFile(path.join(config.publicDir, 'dashboard', 'privacy.html'));
+});
+app.get(['/terms', '/terms-of-service', '/dashboard/terms.html'], (req, res) => {
+  res.sendFile(path.join(config.publicDir, 'dashboard', 'terms.html'));
 });
 
 // Serve the route-based Studio dashboard. Keeping these as real URLs makes
