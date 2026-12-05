@@ -195,6 +195,26 @@ export class ChannelScheduler {
           }
         }
       }
+      // Restore lastProductionAt once on fresh server boot from persisted successful channel schedules
+      if (!this.bootHydrated) {
+        this.bootHydrated = true;
+        if (!this.lastProductionAt && this.minProductionGapMs > 0 && rawEntries.length) {
+          let latestMs = 0;
+          let latestChId = null;
+          for (const entry of rawEntries) {
+            if (entry.channel.automation?.lastError) continue;
+            const ts = entry.channel.automation?.lastScheduledAt ? Date.parse(entry.channel.automation.lastScheduledAt) : 0;
+            if (Number.isFinite(ts) && ts > latestMs) {
+              latestMs = ts;
+              latestChId = entry.channel.id;
+            }
+          }
+          if (latestMs && latestMs <= at.getTime()) {
+            this.lastProductionAt = latestMs;
+            this.lastProducedChannelId = latestChId;
+          }
+        }
+      }
       const priorityRank = { high: 0, normal: 1, low: 2 };
       // Fair alternating rotation: least-recently-scheduled channel goes first, pushing the just-produced channel to the back.
       const allEntries = [...rawEntries].sort((a, b) => {
@@ -238,7 +258,7 @@ export class ChannelScheduler {
             : findDueCronSlot(automation.scheduleCron, at, automation.timezone, automation.lastScheduledAt);
           if (!dueSlot) continue;
           const backlog = await this.store.listIdeas(ownerId, channel.id);
-          const dayFormat = preferredFormatForDay(channel, at);
+          const dayFormat = preferredFormatForDay(channel, dueSlot);
           const prioritizeByDayFormat = (list) => {
             if (!dayFormat) return list;
             const matching = list.filter((item) => item.format === dayFormat);

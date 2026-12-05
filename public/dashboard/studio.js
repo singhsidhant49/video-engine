@@ -707,6 +707,46 @@ function renderScheduleOverview() {
       </div>
     </article>`;
   }).join('')}</div>`;
+
+  const invEl = $('scheduleInvocationsContainer');
+  if (invEl) {
+    const invocations = data.invocations || [];
+    if (!invocations.length) {
+      invEl.innerHTML = '<div class="empty">No video production invocations recorded yet. Once cron or manual production runs, every channel invocation time appears here.</div>';
+    } else {
+      invEl.innerHTML = `<div class="calendar-agenda">${invocations.map((inv) => {
+        const tone = inv.status === 'published' || inv.status === 'ready'
+          ? 'green'
+          : inv.status === 'failed' || inv.status === 'publish_failed'
+            ? 'red'
+            : 'accent';
+        const formatLabel = inv.format === 'shorts' ? 'Short' : 'Long-form';
+        return `<article class="calendar-row">
+          <div class="slot-time">
+            <strong>${inv.invokedAt ? escapeHtml(dateLabel(inv.invokedAt)) : 'Unknown time'}</strong>
+            <small>Invoked (${escapeHtml(inv.timezone || 'UTC')})</small>
+            ${inv.videoId ? `<small>${escapeHtml(inv.videoId)}</small>` : ''}
+          </div>
+          <div>
+            <div class="badge-row compact">
+              <span class="badge ${tone}">${escapeHtml(inv.status)}</span>
+              <span class="badge">${escapeHtml(formatLabel)}</span>
+              <span class="badge accent">${escapeHtml(inv.channelName || inv.channelId)}</span>
+              ${inv.currentStage ? `<span class="badge">Stage: ${escapeHtml(inv.currentStage)}</span>` : ''}
+            </div>
+            <h3 style="margin:4px 0;font-size:15px">${escapeHtml(inv.title || 'Untitled video')}</h3>
+            <p class="muted" style="margin:0;font-size:12px">
+              ${inv.publishedAt ? `Published: <strong>${escapeHtml(dateLabel(inv.publishedAt))}</strong>` : inv.publishAt ? `Scheduled release: <strong>${escapeHtml(dateLabel(inv.publishAt))}</strong>` : 'Pending release slot'}
+            </p>
+            ${inv.error ? `<p class="calendar-slot-error">${escapeHtml(inv.error)}</p>` : ''}
+          </div>
+          <div class="actions" style="margin:0">
+            ${inv.youtubeVideoId ? `<a class="button secondary sm" href="https://www.youtube.com/watch?v=${encodeURIComponent(inv.youtubeVideoId)}" target="_blank" rel="noopener">Watch</a>` : ''}
+          </div>
+        </article>`;
+      }).join('')}</div>`;
+    }
+  }
 }
 
 async function loadScheduleOverview() {

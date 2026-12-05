@@ -1466,3 +1466,48 @@ test('portfolio strategy defaults to 2 long videos and 4 shorts per week and sca
     assert.equal(ch.automation.shortsDays.length, 4);
   }
 });
+
+test('schedule overview returns recent channel video production invocations with job timestamps', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sched-inv-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const store = new ChannelStore({ rootDir: root });
+  await store.init();
+  await store.putChannel('acct-a', channel({ id: 'ch-inv-1', name: 'Science Channel' }));
+  await store.putIdea('acct-a', {
+    id: 'idea-inv-1',
+    channelId: 'ch-inv-1',
+    title: 'Why Ice Floats',
+    format: 'shorts',
+    durationSeconds: 35,
+    hookFormula: 'contradiction_claim',
+    spokenHook: 'Ice should sink, yet it floats.',
+    narrativeArc: 'Hook -> Mechanism -> Payoff',
+    contentPillar: 'physics',
+    retentionScore: 85,
+    titleScore: 82,
+    status: 'producing',
+    videoId: 'vid-inv-1',
+    createdAt: '2026-12-05T09:55:00.000Z',
+    updatedAt: '2026-12-05T10:00:00.000Z',
+  });
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.ownerId = 'acct-a'; next(); });
+  app.use('/v1', createChannelApiRouter({
+    store,
+    director: {},
+    videoService: {
+      get: async (_owner, id) => (id === 'vid-inv-1' ? { id, status: 'processing', currentStage: 'tts', createdAt: '2026-12-05T10:02:15.000Z' } : null),
+    },
+  }));
+  const server = app.listen(0);
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/v1`;
+  const res = await fetch(`${base}/schedule/overview`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.invocations.length, 1);
+  assert.equal(body.invocations[0].channelName, 'Science Channel');
+  assert.equal(body.invocations[0].invokedAt, '2026-12-05T10:02:15.000Z');
+  assert.equal(body.invocations[0].currentStage, 'tts');
+});

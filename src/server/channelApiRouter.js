@@ -89,10 +89,13 @@ export function createChannelApiRouter({ store, director, videoService = null, p
         const bMs = b.nextProductionAt ? Date.parse(b.nextProductionAt) : Number.MAX_SAFE_INTEGER;
         return aMs - bMs;
       });
-      const maxDailyUploads = getMaxDailyYouTubeUploads();
+      const ownerSettings = settingsStore && typeof settingsStore.get === 'function'
+        ? await settingsStore.get(req.ownerId).catch(() => null)
+        : null;
+      const maxDailyUploads = ownerSettings?.automation?.maxDailyYouTubeUploads ?? getMaxDailyYouTubeUploads();
       const schedulerStatus = typeof scheduler?.getStatus === 'function' ? scheduler.getStatus() : {
-        minProductionGapMs: Number(process.env.CHANNEL_MIN_PRODUCTION_GAP_MS ?? 720_000),
-        minPublishGapMs: Number(process.env.CHANNEL_MIN_PUBLISH_GAP_MS ?? 600_000),
+        minProductionGapMs: Number(process.env.CHANNEL_MIN_PRODUCTION_GAP_MS ?? ((ownerSettings?.automation?.minProductionGapMinutes ?? 12) * 60_000)),
+        minPublishGapMs: Number(process.env.CHANNEL_MIN_PUBLISH_GAP_MS ?? ((ownerSettings?.automation?.minPublishGapMinutes ?? 10) * 60_000)),
         lastProductionAt: null,
         nextProductionEligibleAt: null,
         lastPublishedAt: null,
@@ -103,6 +106,41 @@ export function createChannelApiRouter({ store, director, videoService = null, p
         youtubeQuotaHoldUntil: null,
         maxDailyYouTubeUploads: maxDailyUploads,
       };
+      const rawInvocations = [];
+      for (let i = 0; i < channels.length; i += 1) {
+        const ch = channels[i];
+        const ideas = ideasLists[i] || [];
+        for (const idea of ideas) {
+          if (!idea.videoId && !['queued', 'producing', 'ready', 'publishing', 'published', 'publish_failed', 'failed'].includes(idea.status)) continue;
+          rawInvocations.push({
+            ideaId: idea.id,
+            videoId: idea.videoId || null,
+            channelId: ch.id,
+            channelName: ch.name,
+            timezone: ch.automation?.timezone || 'UTC',
+            title: idea.title,
+            format: idea.format || 'landscape',
+            status: idea.status,
+            invokedAt: idea.updatedAt || idea.createdAt || ch.automation?.lastScheduledAt || null,
+            publishAt: idea.publishAt || null,
+            publishedAt: idea.publishedAt || null,
+            youtubeVideoId: idea.youtubeVideoId || null,
+            error: idea.error || null,
+          });
+        }
+      }
+      rawInvocations.sort((a, b) => String(b.invokedAt || '').localeCompare(String(a.invokedAt || '')));
+      const recentInvocations = rawInvocations.slice(0, 40);
+      if (videoService && typeof videoService.get === 'function') {
+        await Promise.all(recentInvocations.map(async (item) => {
+          if (!item.videoId) return;
+          const job = await videoService.get(req.ownerId, item.videoId).catch(() => null);
+          if (job?.createdAt) item.invokedAt = job.createdAt;
+          if (job?.status) item.jobStatus = job.status;
+          if (job?.currentStage) item.currentStage = job.currentStage;
+        }));
+        recentInvocations.sort((a, b) => String(b.invokedAt || '').localeCompare(String(a.invokedAt || '')));
+      }
       res.json({
         generatedAt: now.toISOString(),
         queue: {
@@ -112,6 +150,7 @@ export function createChannelApiRouter({ store, director, videoService = null, p
           stockProviders: getStockProviderStatus(),
         },
         channels: rows,
+        invocations: recentInvocations,
       });
     } catch (error) { next(error); }
   });
