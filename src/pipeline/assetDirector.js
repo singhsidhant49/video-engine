@@ -1074,7 +1074,7 @@ export async function directAssets(plan, specs, {
           height: selected.asset.height || 1080,
           inspection: selected.visualInspection,
           category: request.category || context?.niche,
-          candidate: selected.candidate,
+          candidate: { ...selected.candidate, durationSeconds: selected.asset.durationSeconds || selected.candidate?.duration || null },
         });
       } else {
         await recordMediaInBank({
@@ -1089,7 +1089,7 @@ export async function directAssets(plan, specs, {
           height: selected.asset.height || 1080,
           inspection: selected.visualInspection,
           category: request.category || context?.niche,
-          candidate: selected.candidate,
+          candidate: { ...selected.candidate, durationSeconds: selected.asset.durationSeconds || selected.candidate?.duration || null },
         });
       }
       console.log(`   ✓ [Shot ${request.storyboardShotId}] selected ${selected.asset.type}: ${selected.asset.label || selected.asset.src}`);

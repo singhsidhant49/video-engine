@@ -38,13 +38,23 @@ export const ThumbnailSettingsSchema = z.object({
   fallbackModel: z.string().trim().min(1).max(100).default('black-forest-labs/flux-schnell'),
 }).strict();
 
+export const AutomationPortfolioSettingsSchema = z.object({
+  landscapePerWeek: z.number().int().min(0).max(7).default(2),
+  shortsPerWeek: z.number().int().min(0).max(7).default(4),
+  minProductionGapMinutes: z.number().int().min(1).max(120).default(12),
+  minPublishGapMinutes: z.number().int().min(1).max(120).default(10),
+  maxDailyYouTubeUploads: z.number().int().min(1).max(100).default(6),
+}).strict();
+
 export const StudioSettingsSchema = z.object({
   thumbnail: ThumbnailSettingsSchema.default(() => ThumbnailSettingsSchema.parse({})),
+  automation: AutomationPortfolioSettingsSchema.default(() => AutomationPortfolioSettingsSchema.parse({})),
   updatedAt: z.string().datetime().optional(),
 }).strict();
 
 export const StudioSettingsPatchSchema = z.object({
   thumbnail: ThumbnailSettingsSchema.partial().optional(),
+  automation: AutomationPortfolioSettingsSchema.partial().optional(),
 }).strict();
 
 function normalizeSettings(raw = {}) {
@@ -52,6 +62,7 @@ function normalizeSettings(raw = {}) {
   return StudioSettingsSchema.parse({
     ...data,
     thumbnail: ThumbnailSettingsSchema.parse(data.thumbnail || {}),
+    automation: AutomationPortfolioSettingsSchema.parse(data.automation || {}),
   });
 }
 
@@ -104,6 +115,7 @@ export class StudioSettingsStore {
     const existing = await this.get(ownerId);
     const next = StudioSettingsSchema.parse({
       thumbnail: { ...existing.thumbnail, ...(parsedPatch.thumbnail || {}) },
+      automation: { ...existing.automation, ...(parsedPatch.automation || {}) },
       updatedAt: new Date().toISOString(),
     });
     if (this.pool) {

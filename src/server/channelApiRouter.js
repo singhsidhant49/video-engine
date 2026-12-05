@@ -23,7 +23,7 @@ function validateProduction(production) {
   }
 }
 
-export function createChannelApiRouter({ store, director, videoService = null, publisher = null, publishingEnabled = Boolean(publisher), scheduler = null }) {
+export function createChannelApiRouter({ store, director, videoService = null, publisher = null, publishingEnabled = Boolean(publisher), scheduler = null, settingsStore = null }) {
   const router = express.Router();
   router.get('/schedule/overview', async (req, res, next) => {
     try {
@@ -91,8 +91,8 @@ export function createChannelApiRouter({ store, director, videoService = null, p
       });
       const maxDailyUploads = getMaxDailyYouTubeUploads();
       const schedulerStatus = typeof scheduler?.getStatus === 'function' ? scheduler.getStatus() : {
-        minProductionGapMs: Number(process.env.CHANNEL_MIN_PRODUCTION_GAP_MS ?? 120_000),
-        minPublishGapMs: Number(process.env.CHANNEL_MIN_PUBLISH_GAP_MS ?? 120_000),
+        minProductionGapMs: Number(process.env.CHANNEL_MIN_PRODUCTION_GAP_MS ?? 720_000),
+        minPublishGapMs: Number(process.env.CHANNEL_MIN_PUBLISH_GAP_MS ?? 600_000),
         lastProductionAt: null,
         nextProductionEligibleAt: null,
         lastPublishedAt: null,
@@ -120,9 +120,18 @@ export function createChannelApiRouter({ store, director, videoService = null, p
     try { res.json({ channels: (await store.listChannels(req.ownerId)).map(publicChannel), publishingEnabled }); } catch (error) { next(error); }
   });
 
-  const syncPortfolioAutoStrategies = async (ownerId) => {
-    const all = await store.listChannels(ownerId);
-    const updates = rebalancePortfolioStrategies(all);
+  const syncPortfolioAutoStrategies = async (ownerId, { forceAll = false } = {}) => {
+    const [all, ownerSettings] = await Promise.all([
+      store.listChannels(ownerId),
+      settingsStore && typeof settingsStore.get === 'function' ? settingsStore.get(ownerId).catch(() => null) : null,
+    ]);
+    const autoCfg = ownerSettings?.automation || {};
+    const updates = rebalancePortfolioStrategies(all, {
+      maxDailyUploads: autoCfg.maxDailyYouTubeUploads ?? getMaxDailyYouTubeUploads(),
+      landscapePerWeek: autoCfg.landscapePerWeek ?? 2,
+      shortsPerWeek: autoCfg.shortsPerWeek ?? 4,
+      forceAll,
+    });
     for (const ch of updates) {
       await store.putChannel(ownerId, ch);
     }
@@ -148,7 +157,7 @@ export function createChannelApiRouter({ store, director, videoService = null, p
 
   router.post('/channels/rebalance-strategy', async (req, res, next) => {
     try {
-      const includeAll = Boolean(req.body?.includeAll);
+      const includeAll = req.body?.includeAll !== false;
       let channels = await store.listChannels(req.ownerId);
       if (includeAll) {
         for (const ch of channels) {
@@ -194,8 +203,11 @@ export function createChannelApiRouter({ store, director, videoService = null, p
             if (Number.isFinite(toMs) && slotMs > toMs) continue;
           }
           const video = await getVideo(idea.videoId);
-          const isProduced = Boolean(video?.status === 'completed' || ['ready', 'publishing', 'published', 'publish_failed'].includes(idea.status));
-          if (!isProduced) continue;
+          const hasCompletedVideo = videoService && typeof videoService.get === 'function'
+            ? video?.status === 'completed'
+            : true;
+          const isProducedStatus = ['ready', 'publishing', 'published', 'publish_failed'].includes(idea.status);
+          if (!hasCompletedVideo || !isProducedStatus) continue;
           const pkg = video?.result?.package || null;
           items.push({
             ...publicIdea(idea),
@@ -274,9 +286,19 @@ export function createChannelApiRouter({ store, director, videoService = null, p
         },
       };
       validateProduction(productionDefaults);
-      const channel = ChannelProfileSchema.parse({ ...existing, ...patch, productionDefaults, automation: { ...existing.automation, ...(patch.automation || {}) }, youtube: existing.youtube, updatedAt: new Date().toISOString() });
+      const explicitCronPatch = Boolean(patch.automation?.scheduleCron) && patch.automation?.strategyMode !== 'auto';
+      const nextAutomation = {
+        ...existing.automation,
+        ...(patch.automation || {}),
+        ...(explicitCronPatch && !patch.automation?.strategyMode ? { strategyMode: 'manual' } : {}),
+      };
+      const channel = ChannelProfileSchema.parse({ ...existing, ...patch, productionDefaults, automation: nextAutomation, youtube: existing.youtube, updatedAt: new Date().toISOString() });
       await store.putChannel(req.ownerId, channel);
-      res.json(publicChannel(channel));
+      if (channel.automation?.strategyMode === 'auto') {
+        await syncPortfolioAutoStrategies(req.ownerId);
+      }
+      const saved = (await store.getChannel(req.ownerId, channel.id)) || channel;
+      res.json(publicChannel(saved));
     } catch (error) { next(error); }
   });
   router.delete('/channels/:channelId', async (req, res, next) => {

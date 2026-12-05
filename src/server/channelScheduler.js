@@ -69,11 +69,18 @@ export function isCronDue(expression, date = new Date(), timeZone = 'UTC', lastS
   return Math.floor(new Date(lastScheduledAt).getTime() / 60_000) < Math.floor(date.getTime() / 60_000);
 }
 
-export function findDueCronSlot(expression, date = new Date(), timeZone = 'UTC', lastScheduledAt = null, maxLookbackMinutes = 10_080) {
+export function findDueCronSlot(expression, date = new Date(), timeZone = 'UTC', lastScheduledAt = null, maxLookbackMinutes = 10_080, firstRunGraceMinutes = 15) {
   const currentMinute = Math.floor(date.getTime() / 60_000);
   const lastMinute = lastScheduledAt ? Math.floor(new Date(lastScheduledAt).getTime() / 60_000) : null;
   if (cronMatches(expression, date, timeZone) && (lastMinute === null || lastMinute < currentMinute)) return new Date(currentMinute * 60_000);
-  if (lastMinute === null || !Number.isFinite(lastMinute)) return null;
+  if (lastMinute === null || !Number.isFinite(lastMinute)) {
+    const graceFloor = currentMinute - Math.max(0, Number(firstRunGraceMinutes) || 0);
+    for (let minute = currentMinute - 1; minute >= graceFloor; minute--) {
+      const candidate = new Date(minute * 60_000);
+      if (cronMatches(expression, candidate, timeZone)) return candidate;
+    }
+    return null;
+  }
   const floor = Math.max(lastMinute + 1, currentMinute - Math.max(1, maxLookbackMinutes));
   for (let minute = currentMinute - 1; minute >= floor; minute--) {
     const candidate = new Date(minute * 60_000);
@@ -129,8 +136,9 @@ export function findNextPublishSlot({
 }
 
 export class ChannelScheduler {
-  constructor({ store, director, videoService, publisher = null, publishingEnabled = Boolean(publisher), intervalMs = 30_000, maxDailyYouTubeUploads = getMaxDailyYouTubeUploads(), minProductionGapMs = Number(process.env.CHANNEL_MIN_PRODUCTION_GAP_MS ?? (process.env.NODE_ENV === 'test' ? 0 : 120_000)), minPublishGapMs = Number(process.env.CHANNEL_MIN_PUBLISH_GAP_MS ?? (process.env.NODE_ENV === 'test' ? 0 : 120_000)) }) {
+  constructor({ store, director, videoService, publisher = null, publishingEnabled = Boolean(publisher), intervalMs = 30_000, maxDailyYouTubeUploads = getMaxDailyYouTubeUploads(), minProductionGapMs = Number(process.env.CHANNEL_MIN_PRODUCTION_GAP_MS ?? (process.env.NODE_ENV === 'test' ? 0 : 720_000)), minPublishGapMs = Number(process.env.CHANNEL_MIN_PUBLISH_GAP_MS ?? (process.env.NODE_ENV === 'test' ? 0 : 600_000)), settingsStore = null }) {
     this.store = store; this.director = director; this.videoService = videoService; this.publisher = publisher; this.publishingEnabled = publishingEnabled; this.intervalMs = intervalMs;
+    this.settingsStore = settingsStore;
     this.maxDailyYouTubeUploads = maxDailyYouTubeUploads;
     this.minProductionGapMs = Math.max(0, Number(minProductionGapMs) || 0);
     this.minPublishGapMs = Math.max(0, Number(minPublishGapMs) || 0);
@@ -170,6 +178,23 @@ export class ChannelScheduler {
     this.running = true;
     try {
       const rawEntries = await this.store.listAllChannels();
+      // Refresh portfolio pacing settings from StudioSettingsStore when configured
+      if (this.settingsStore && typeof this.settingsStore.get === 'function' && rawEntries.length) {
+        const primaryOwner = rawEntries[0].ownerId;
+        const ownerSettings = await this.settingsStore.get(primaryOwner).catch(() => null);
+        const autoCfg = ownerSettings?.automation;
+        if (autoCfg) {
+          if (Number.isFinite(autoCfg.minProductionGapMinutes) && process.env.CHANNEL_MIN_PRODUCTION_GAP_MS == null && process.env.NODE_ENV !== 'test') {
+            this.minProductionGapMs = autoCfg.minProductionGapMinutes * 60_000;
+          }
+          if (Number.isFinite(autoCfg.minPublishGapMinutes) && process.env.CHANNEL_MIN_PUBLISH_GAP_MS == null && process.env.NODE_ENV !== 'test') {
+            this.minPublishGapMs = autoCfg.minPublishGapMinutes * 60_000;
+          }
+          if (Number.isFinite(autoCfg.maxDailyYouTubeUploads) && process.env.YOUTUBE_MAX_DAILY_UPLOADS == null) {
+            this.maxDailyYouTubeUploads = autoCfg.maxDailyYouTubeUploads;
+          }
+        }
+      }
       const priorityRank = { high: 0, normal: 1, low: 2 };
       // Fair alternating rotation: least-recently-scheduled channel goes first, pushing the just-produced channel to the back.
       const allEntries = [...rawEntries].sort((a, b) => {
@@ -212,15 +237,6 @@ export class ChannelScheduler {
             ? new Date(automation.retrySlotAt)
             : findDueCronSlot(automation.scheduleCron, at, automation.timezone, automation.lastScheduledAt);
           if (!dueSlot) continue;
-          // Claim this minute before enqueueing. The idempotency key in produce is the second line of defense.
-          const claimed = retryDue
-            ? channel
-            : typeof this.store.claimSchedule === 'function'
-              ? await this.store.claimSchedule(ownerId, channel.id, dueSlot)
-              : { ...channel, automation: { ...automation, lastScheduledAt: dueSlot.toISOString(), lastError: null }, updatedAt: at.toISOString() };
-          if (!claimed) continue;
-          Object.assign(channel, claimed);
-          if (typeof this.store.claimSchedule !== 'function') await this.store.putChannel(ownerId, channel);
           const backlog = await this.store.listIdeas(ownerId, channel.id);
           const dayFormat = preferredFormatForDay(channel, at);
           const prioritizeByDayFormat = (list) => {
@@ -230,17 +246,31 @@ export class ChannelScheduler {
             return [...matching, ...rest];
           };
           let ideas = prioritizeByDayFormat(rankGrowthIdeas(backlog.filter((idea) => idea.status === 'approved')));
-          if (automation.approvalMode === 'manual_approval') {
-            if (ideas[0]) await this.director.produce(ownerId, channel.id, ideas[0].id);
-            else if (!backlog.some((idea) => idea.status === 'draft')) {
-              const drafts = await this.director.brainstorm(ownerId, channel.id, { count: 3, autoApprove: false });
+          if (automation.approvalMode === 'manual_approval' && !ideas.length) {
+            if (!backlog.some((idea) => idea.status === 'draft')) {
+              const drafts = await this.director.brainstorm(ownerId, channel.id, { count: 3, autoApprove: false, preferredFormat: dayFormat });
               if (!drafts.length) throw new Error('No reviewable idea was available for this schedule');
             }
+            continue;
+          }
+          // Claim this minute before enqueueing. The idempotency key in produce is the second line of defense.
+          const claimed = retryDue
+            ? channel
+            : typeof this.store.claimSchedule === 'function'
+              ? await this.store.claimSchedule(ownerId, channel.id, dueSlot)
+              : { ...channel, automation: { ...automation, lastScheduledAt: dueSlot.toISOString(), lastError: null }, updatedAt: at.toISOString() };
+          if (!claimed) continue;
+          Object.assign(channel, claimed);
+          if (typeof this.store.claimSchedule !== 'function') await this.store.putChannel(ownerId, channel);
+          if (automation.approvalMode === 'manual_approval') {
+            await this.director.produce(ownerId, channel.id, ideas[0].id);
+            this.lastProductionAt = at.getTime();
+            this.lastProducedChannelId = channel.id;
             await this.#markScheduleSuccess(ownerId, channel, at);
             continue;
           }
           if (!ideas.length) {
-            const draft = rankGrowthIdeas(backlog.filter((idea) => idea.status === 'draft'))[0];
+            const draft = prioritizeByDayFormat(rankGrowthIdeas(backlog.filter((idea) => idea.status === 'draft')))[0];
             if (draft) {
               const approved = { ...draft, status: 'approved', updatedAt: at.toISOString() };
               await this.store.putIdea(ownerId, approved); ideas = [approved];

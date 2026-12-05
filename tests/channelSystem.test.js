@@ -17,8 +17,12 @@ import { videoApiErrorHandler } from '../src/server/videoApiRouter.js';
 import { importYouTubeAnalyticsCsv, parseCsv } from '../src/services/youtubeAnalyticsImportService.js';
 import { generateVideoPackage } from '../src/services/thumbnailGenerator.js';
 import { rebalancePortfolioStrategies, preferredFormatForDay } from '../src/services/channelStrategyPlanner.js';
-import { getGenreDirectingInstructions } from '../src/services/aiDirectorService.js';
+import { generateSeoPackage, getGenreDirectingInstructions } from '../src/services/aiDirectorService.js';
 import { CreateVideoRequestSchema } from '../src/server/videoApiSchemas.js';
+import { calculateDurationBudget } from '../src/storyboard/durationBudget.js';
+import { configureMediaBankDirectory, recordMediaInBank } from '../src/services/mediaBank.js';
+import { searchImageBank } from '../src/services/imageBank.js';
+import { localAssetProvider } from '../src/assets/providerRegistry.js';
 
 const channel = (overrides = {}) => ChannelProfileSchema.parse({
   id: 'science-lab', name: 'Science Lab', niche: 'practical science', targetAudience: 'curious adults',
@@ -260,7 +264,9 @@ test('channel director produces an idempotent video request and links the idea',
   const result = await new ChannelDirectorService({ store, videoService }).produce('acct-a', 'science-lab', idea.id);
   assert.equal(result.idea.videoId, 'vid_test_123');
   assert.match(captured.request.prompt, /Opening spoken line/);
-  assert.equal(captured.request.output.durationSeconds, idea.durationSeconds);
+  assert.equal(captured.request.output.durationMode, 'auto');
+  assert.equal(captured.request.output.durationSeconds, undefined);
+  assert.deepEqual(captured.request.output.durationRange, configuredChannel.productionDefaults.durationRanges[idea.format]);
   assert.equal(captured.request.output.aspectRatio, idea.format === 'shorts' ? '9:16' : '16:9');
   assert.deepEqual(captured.request.creative, {
     contentType: 'documentary', tone: 'clear, compelling, and authoritative', audience: 'curious adults', pacing: 'auto',
@@ -962,7 +968,7 @@ test('auto-posting strategy rebalances 12 channels without collisions and schedu
   assert.equal(updated.length, 11, 'Manual channel should remain untouched while 11 auto channels rebalance');
   const crons = new Set(updated.map((c) => c.automation.scheduleCron));
   assert.equal(crons.size, 11, 'Each auto channel gets a distinct staggered production cron');
-  assert.ok(updated.every((c) => c.automation.shortsDays.length >= 1 && c.automation.landscapeDays.length === 1));
+  assert.ok(updated.every((c) => c.automation.shortsDays.length === 4 && c.automation.landscapeDays.length === 2));
 
   // Verify scheduler respects rate-limit hold without incrementing consecutiveFailures and enforces daily upload cap
   const dueCh = channel({
@@ -1182,4 +1188,281 @@ test('Shorts upload automatically links latest published Long-form video and rep
   const rescued = await publisher.repackagePublishedIdea('acct-a', storedChannel.id, 'idea-short-1');
   assert.equal(rescued.updated, true);
   assert.equal(rescuedTitle, 'उस कमरे में क्या था? | Hindi Horror');
+});
+
+test('fetched videos saved via recordMediaInBank are indexed and reused by video-only scene queries', async (t) => {
+  const bankDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vid-bank-test-'));
+  const srcVideo = path.join(bankDir, 'fetched-clip.mp4');
+  await fs.writeFile(srcVideo, 'fake-mp4-bytes-for-bank-reuse');
+  configureMediaBankDirectory(bankDir);
+  t.after(async () => {
+    configureMediaBankDirectory();
+    await fs.rm(bankDir, { recursive: true, force: true });
+  });
+
+  const saved = await recordMediaInBank({
+    filePath: srcVideo,
+    type: 'video',
+    description: 'Dark misty forest hallway at midnight',
+    query: 'dark haunted forest night',
+    source: 'pexels',
+    label: 'Dark forest clip',
+    width: 1080,
+    height: 1920,
+    inspection: { pixelInspected: true, visibleObjects: ['forest', 'trees'] },
+    candidate: { durationSeconds: 8, tags: ['horror', 'night'] },
+  });
+  assert.ok(saved);
+  assert.equal(saved.type, 'video');
+  assert.equal(saved.orientation, 'portrait');
+  assert.equal(saved.durationSeconds, 8);
+
+  const directHits = await searchImageBank('dark haunted forest midnight', { mediaType: 'video', orientation: 'portrait', limit: 2 });
+  assert.equal(directHits.length, 1);
+  assert.equal(directHits[0].type, 'video');
+  assert.equal(directHits[0].id, `media-bank_${saved.id}`);
+
+  const providerHits = await localAssetProvider.search({
+    preferredSource: 'video',
+    allowImageFallback: false,
+    activeQueries: ['dark haunted forest midnight'],
+    activeQueryStage: 'SPECIFIC_VARIANT',
+    stagedQueries: { specific: ['dark haunted forest midnight'], fallback: [] },
+    constraints: { orientation: 'portrait' },
+  });
+  assert.equal(providerHits.length, 1);
+  assert.equal(providerHits[0].type, 'video');
+});
+
+test('cron grace window catches new channels within 15m, manual_approval preserves slot when no approved idea exists, and drafts match day format', async () => {
+  // 15-minute grace window on first run (lastScheduledAt === null)
+  assert.equal(
+    findDueCronSlot('0 9 * * *', new Date('2026-12-05T09:05:00.000Z'), 'UTC', null)?.toISOString(),
+    '2026-12-05T09:00:00.000Z',
+  );
+  assert.equal(
+    findDueCronSlot('0 9 * * *', new Date('2026-12-05T10:30:00.000Z'), 'UTC', null),
+    null,
+  );
+
+  // manual_approval with 0 approved ideas brainstorms without claiming lastScheduledAt, then produces when approved
+  const manualCh = channel({
+    id: 'manual-grace-ch',
+    automation: { enabled: true, approvalMode: 'manual_approval', scheduleCron: '0 9 * * *', timezone: 'UTC' },
+  });
+  const manualIdeas = [];
+  let producedId = null;
+  const store = {
+    listAllChannels: async () => [{ ownerId: 'acct-a', channel: manualCh }],
+    listIdeas: async () => manualIdeas,
+    putChannel: async (_o, value) => Object.assign(manualCh, value),
+    putIdea: async (_o, idea) => manualIdeas.push(idea),
+  };
+  const director = {
+    brainstorm: async (_o, _c, { autoApprove }) => {
+      const draft = { id: 'draft-1', channelId: manualCh.id, status: autoApprove ? 'approved' : 'draft', format: 'shorts', compositeScore: 30 };
+      manualIdeas.push(draft);
+      return [draft];
+    },
+    produce: async (_o, _c, id) => { producedId = id; },
+  };
+  const scheduler = new ChannelScheduler({ store, director, videoService: {}, minProductionGapMs: 60_000 });
+  await scheduler.tick(new Date('2026-12-05T09:02:00.000Z'));
+  assert.equal(manualIdeas.length, 1);
+  assert.equal(manualCh.automation.lastScheduledAt, null, 'Slot must not be consumed before an idea is approved');
+  assert.equal(producedId, null);
+
+  manualIdeas[0].status = 'approved';
+  await scheduler.tick(new Date('2026-12-05T09:04:00.000Z'));
+  assert.equal(producedId, 'draft-1');
+  assert.equal(scheduler.getStatus().lastProducedChannelId, manualCh.id);
+  assert.ok(scheduler.getStatus().lastProductionAt);
+});
+
+test('UTC-normalized dynamic strategy planner scales past 12 channels across mixed timezones with pre-release alignment', () => {
+  const zones = ['Asia/Calcutta', 'America/New_York', 'UTC', 'Europe/London'];
+  const channels = Array.from({ length: 16 }, (_, idx) => channel({
+    id: `scale-ch-${idx + 1}`,
+    name: `Scale ${idx + 1}`,
+    language: idx % 2 === 0 ? 'hi' : 'en',
+    createdAt: new Date(Date.UTC(2026, 11, 1, idx, 0, 0)).toISOString(),
+    automation: { enabled: true, timezone: zones[idx % zones.length], strategyMode: idx === 0 ? 'manual' : 'auto', scheduleCron: '0 12 * * *' },
+  }));
+
+  const synced = rebalancePortfolioStrategies(channels, { maxDailyUploads: 5, forceAll: true });
+  assert.equal(synced.length, 16, 'forceAll re-syncs all 16 channels including previously manual channels');
+  assert.ok(synced.every((ch) => ch.automation.strategyMode === 'auto'));
+  // Every channel should have a valid 5-field cron and non-empty format days
+  for (const ch of synced) {
+    assert.equal(ch.automation.scheduleCron.split(/\s+/).length, 5);
+    assert.ok(ch.automation.publishScheduleCron);
+    assert.ok(ch.automation.shortsDays.length + ch.automation.landscapeDays.length >= 2);
+  }
+});
+
+test('channel range mode passes durationRange without stretching toward max and fixed mode preserves exact duration', () => {
+  const director = new ChannelDirectorService({ store: {}, videoService: {} });
+  const rangeChannel = channel({
+    productionDefaults: {
+      durationMode: 'llm',
+      durationRanges: { shorts: { min: 25, max: 60 }, landscape: { min: 120, max: 600 } },
+    },
+  });
+  const fixedChannel = channel({
+    productionDefaults: {
+      durationMode: 'fixed',
+      durationSeconds: 180,
+    },
+  });
+  const idea = {
+    id: 'idea-range-1',
+    title: 'Why Bridges Hum In High Wind',
+    format: 'landscape',
+    durationSeconds: 340,
+    hookFormula: 'hidden_mechanism',
+    spokenHook: 'A bridge does not need an earthquake to tear itself apart.',
+    narrativeArc: 'Hook -> Mechanism -> Proof -> Payoff',
+    thumbnailConcept: 'Bridge deck vibrating in fog',
+    whyThisIdea: 'Strong curiosity gap.',
+    trafficStrategy: 'search_first',
+    primaryKeyword: 'bridge resonance',
+    packagingExperiment: { titleAngle: 'curiosity_gap', hookVariant: 'hidden_mechanism', thumbnailVariant: 'object_closeup', hypothesis: 'test' },
+  };
+
+  const autoReq = CreateVideoRequestSchema.parse(director.buildVideoRequest(rangeChannel, idea));
+  assert.equal(autoReq.output.durationMode, 'auto');
+  assert.equal(autoReq.output.durationSeconds, undefined);
+  assert.deepEqual(autoReq.output.durationRange, { min: 120, max: 600 });
+
+  const fixedReq = CreateVideoRequestSchema.parse(director.buildVideoRequest(fixedChannel, idea));
+  assert.equal(fixedReq.output.durationMode, 'exact');
+  assert.equal(fixedReq.output.durationSeconds, 180);
+
+  // Range budget allows any natural story >= range.min without forcing expansion up to target*0.95
+  const budget = calculateDurationBudget({
+    targetDurationSec: 340,
+    format: 'landscape',
+    durationRange: { min: 120, max: 600 },
+  });
+  assert.equal(budget.allowedMinDuration, 120);
+  assert.equal(budget.allowedMaxDuration, 600);
+  assert.ok(budget.minWords < budget.targetWords, 'minWords should reflect range.min rather than forcing expansion to target');
+});
+
+test('SEO packaging optimizes English & Hindi titles, descriptions, chapters, tags, and pinned comments', async () => {
+  // 1. Keyword front-loading & thumbnail anti-duplication in scoreTitle
+  const frontLoaded = scoreTitle('Dopamine Detox: Why Your Brain Resists Focus', {
+    primaryKeyword: 'dopamine detox',
+    format: 'landscape',
+    thumbnailOverlayText: 'YOUR BRAIN RESISTS',
+  });
+  const duplicated = scoreTitle('YOUR BRAIN RESISTS', {
+    primaryKeyword: 'dopamine detox',
+    format: 'shorts',
+    thumbnailOverlayText: 'YOUR BRAIN RESISTS',
+  });
+  assert.ok(frontLoaded > duplicated);
+
+  // 2. Graceful null when offline/unconfigured
+  assert.equal(await generateSeoPackage({ title: 'Test' }, { llm: null }), null);
+
+  // 3. LLM SEO package for bilingual Hindi video
+  const seoPackage = await generateSeoPackage(
+    {
+      title: 'दिमाग एक ही गलती बार-बार क्यों करता है? | Brain Habits',
+      topic: 'Why your brain repeats habits',
+      niche: 'Psychology',
+      language: 'hi',
+      scenes: [{ narration: 'हमारा दिमाग ऑटोपायलट पर चलने के लिए बना है।' }],
+    },
+    {
+      format: 'landscape',
+      metadata: { primaryKeyword: 'brain habits psychology' },
+      llm: { provider: 'openai', model: 'gpt-4o-mini', apiKey: 'test' },
+      call: async () => ({
+        seoHook: 'Understand brain habits psychology and why your mind repeats the exact same mistakes on autopilot.',
+        keyTakeaways: ['How basal ganglia locks habits', 'Why willpower fails under stress', 'The 3-step cue reset'],
+        bilingualSummary: 'Learn brain habits psychology and habit loop science explained simply in Hindi and Hinglish.',
+        seoTags: ['brain habits psychology', 'dimag kaise kaam karta hai', 'मनोविज्ञान हिंदी', 'habit loop'],
+        pinnedComment: 'आपकी कौन-सी आदत सबसे ज़्यादा रिपीट होती है? नीचे बताएं!',
+        ctaLine: 'ऐसे ही विज्ञान और मनोविज्ञान वीडियो के लिए सब्सक्राइब करें! | Subscribe for more!',
+      }),
+    },
+  );
+  assert.ok(seoPackage);
+  assert.equal(seoPackage.keyTakeaways.length, 3);
+  assert.ok(seoPackage.seoTags.includes('dimag kaise kaam karta hai'));
+
+  // 4. generateVideoPackage preserves channel-director title, formats >=3 spaced chapters, and omits robotic labels
+  const pkg = generateVideoPackage(
+    {
+      title: 'Fallback Plan Title That Should Not Override',
+      topic: 'Why your brain repeats habits',
+      niche: 'Psychology',
+      language: 'hi',
+      script: 'हमारा दिमाग ऑटोपायलट पर चलता है।',
+      scenes: [
+        { id: 's1', narration: 'Intro', section: true },
+        { id: 's2', narration: 'Too close beat', section: true },
+        { id: 's3', title: 'Habit Loop Trigger', narration: 'Cue and routine.', section: true },
+        { id: 's4', title: 'Resetting The Cue', narration: 'How to break it.', section: true },
+      ],
+    },
+    {
+      fps: 30,
+      clips: [
+        { sceneId: 's1', from: 0 },
+        { sceneId: 's2', from: 150 }, // 5s (<10s from 0s, filtered out of chapter block)
+        { sceneId: 's3', from: 450 }, // 15s
+        { sceneId: 's4', from: 1200 }, // 40s
+      ],
+    },
+    {
+      format: 'landscape',
+      metadata: {
+        source: 'channel-director',
+        title: 'दिमाग एक ही गलती बार-बार क्यों करता है? | Brain Habits',
+        primaryKeyword: 'brain habits psychology',
+      },
+      seoPackage,
+    },
+  );
+
+  assert.equal(pkg.title, 'दिमाग एक ही गलती बार-बार क्यों करता है? | Brain Habits');
+  assert.doesNotMatch(pkg.description, /🔎 Topic:/);
+  assert.match(pkg.description, /📌 इस वीडियो में जानें:/);
+  assert.match(pkg.description, /00:00 - Brain habits psychology/);
+  assert.match(pkg.description, /00:15 - Habit Loop Trigger/);
+  assert.doesNotMatch(pkg.description, /00:05 -/);
+  assert.ok(pkg.tags.includes('dimag kaise kaam karta hai'));
+  assert.ok(pkg.pinnedComment.length > 0);
+});
+
+test('portfolio strategy defaults to 2 long videos and 4 shorts per week and scales when cadence increases', () => {
+  const channels = Array.from({ length: 4 }, (_, idx) => channel({
+    id: `cadence-ch-${idx + 1}`,
+    name: `Cadence ${idx + 1}`,
+    createdAt: new Date(Date.UTC(2026, 11, 1, idx, 0, 0)).toISOString(),
+    automation: { enabled: true, strategyMode: 'auto', scheduleCron: '0 12 * * *' },
+  }));
+
+  const defaultPlan = rebalancePortfolioStrategies(channels, { forceAll: true });
+  assert.equal(defaultPlan.length, 4);
+  for (const ch of defaultPlan) {
+    assert.equal(ch.automation.landscapeDays.length, 2);
+    assert.equal(ch.automation.shortsDays.length, 4);
+    const overlap = ch.automation.landscapeDays.filter((d) => ch.automation.shortsDays.includes(d));
+    assert.equal(overlap.length, 0, '2 long + 4 shorts should occupy 6 distinct days without overlap');
+  }
+
+  const boostedPlan = rebalancePortfolioStrategies(defaultPlan, {
+    landscapePerWeek: 3,
+    shortsPerWeek: 4,
+    forceAll: true,
+  });
+  assert.equal(boostedPlan.length, 4);
+  for (const ch of boostedPlan) {
+    assert.equal(ch.automation.landscapeDays.length, 3);
+    assert.equal(ch.automation.shortsDays.length, 4);
+  }
 });

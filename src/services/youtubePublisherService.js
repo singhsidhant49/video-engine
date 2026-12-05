@@ -317,6 +317,8 @@ export class YouTubePublisherService {
       }
       const rawTags = [...new Set([
         ...(isShorts ? ['Shorts'] : []),
+        ...(Array.isArray(videoPackage?.tags) ? videoPackage.tags : []),
+        idea.primaryKeyword,
         channel.niche,
         idea.contentPillar,
         ...(channel.contentPillars || []),
@@ -384,7 +386,15 @@ export class YouTubePublisherService {
         console.warn(thumbnailWarning);
       }
       const nowIso = new Date().toISOString();
-      const updated = { ...publishing, status: 'published', youtubeVideoId: uploaded.id, publishedAt: nowIso, error: thumbnailWarning, updatedAt: nowIso };
+      const updated = {
+        ...publishing,
+        status: 'published',
+        youtubeVideoId: uploaded.id,
+        publishedAt: nowIso,
+        ...(videoPackage?.pinnedComment ? { pinnedComment: videoPackage.pinnedComment } : {}),
+        error: thumbnailWarning,
+        updatedAt: nowIso,
+      };
       await this.store.putIdea(ownerId, updated);
       return { youtubeVideoId: uploaded.id, url: `https://www.youtube.com/watch?v=${uploaded.id}`, scheduled: Boolean(future), reused: false, ...(thumbnailWarning ? { thumbnailWarning } : {}) };
     } catch (error) {

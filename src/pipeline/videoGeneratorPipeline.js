@@ -5,7 +5,7 @@ import { createReadStream } from 'node:fs';
 import { renderContactSheet, generateContactSheetDiagnostics, verifyRenderedContactFrames, getRunBundle, releaseRunBundle } from '../tools/preview.js';
 import { makeCancelSignal, renderMedia, renderStill, selectComposition } from '@remotion/renderer';
 import { config } from '../config/index.js';
-import { generateDirectorPlan, normalizePlan, compressPlanScript, expandPlanScript, validateContentQuality, repairIncompleteNarration, repairUnverifiedClaims, selectTargetDuration } from '../services/aiDirectorService.js';
+import { generateDirectorPlan, normalizePlan, compressPlanScript, expandPlanScript, validateContentQuality, repairIncompleteNarration, repairUnverifiedClaims, selectTargetDuration, generateSeoPackage } from '../services/aiDirectorService.js';
 import { generateSpeech } from '../services/ttsService.js';
 import { releaseRelevanceModels } from '../services/relevance.js';
 import { generateMeditationSpeech } from '../audio/meditationPacer.js';
@@ -373,7 +373,10 @@ export async function createFacelessVideo({
       const speechRateWps = tts === 'kokoro'
         ? narrationProfile.speechRateWps
         : undefined;
-      durationBudget = calculateDurationBudget({ targetDurationSec: targetDuration, format, style: style || reqData.style, speechRateWps });
+      const resumeDurationRange = (reqData.durationMode === 'auto' || !reqData.durationMode)
+        ? (reqData.durationRange || normalizedBrief?.durationRange || null)
+        : null;
+      durationBudget = calculateDurationBudget({ targetDurationSec: targetDuration, format, style: style || reqData.style, speechRateWps, durationRange: resumeDurationRange });
       if (Number(reqData.durationSec) !== Number(targetDuration)) {
         console.warn(`   Repairing stale request duration ${reqData.durationSec}s -> ${targetDuration}s from project source of truth.`);
         await job.startStage('request');
@@ -392,7 +395,10 @@ export async function createFacelessVideo({
       const speechRateWps = tts === 'kokoro'
         ? narrationProfile.speechRateWps
         : undefined;
-      durationBudget = calculateDurationBudget({ targetDurationSec: targetDuration, format, style, speechRateWps });
+      const activeDurationRange = durationMode === 'auto'
+        ? (normalizedBrief?.durationRange || durationSelection.range || null)
+        : null;
+      durationBudget = calculateDurationBudget({ targetDurationSec: targetDuration, format, style, speechRateWps, durationRange: activeDurationRange });
       await save('request.json', { topic, niche, format, channelId, durationSec: targetDuration, durationMode, durationRange: normalizedBrief?.durationRange || durationSelection.range || null, durationSelection, voice, voiceSelectionMode: explicitVoiceRequested ? 'explicit' : 'auto', style: style || null, tts, render, offline, visualMode: visualPolicy.visualMode, channelProfile, productionProfile, sourceData, imageSource: effectiveImageSource, imageStyle: effectiveImageStyle, customStylePrompt: effectiveCustomStylePrompt });
       await save('duration-budget.json', buildDurationDiagnostics({ budget: durationBudget }));
       await job.completeStage('request', ['request.json', 'duration-budget.json']);
@@ -1278,7 +1284,8 @@ export async function createFacelessVideo({
       videoPackage = JSON.parse(await fs.readFile(path.join(runDir, 'packaging.json'), 'utf8'));
     } else {
       await job.startStage('package');
-      videoPackage = generateVideoPackage(executionPlan, timeline, { format, metadata: normalizedBrief?.metadata || {} });
+      const seoPackage = await generateSeoPackage(executionPlan, { format, metadata: normalizedBrief?.metadata || {} }).catch(() => null);
+      videoPackage = generateVideoPackage(executionPlan, timeline, { format, metadata: normalizedBrief?.metadata || {}, seoPackage });
       await save('packaging.json', videoPackage);
       await fs.writeFile(path.join(runDir, 'package.md'), `# ${videoPackage.title}\n\n${videoPackage.description}`);
       await job.completeStage('package', ['packaging.json', 'package.md']);

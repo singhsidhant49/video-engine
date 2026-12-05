@@ -78,7 +78,7 @@ export const CreateVideoRequestSchema = z.object({
     music: z.string().trim().max(120).optional(),
   }).strict().default({}),
   subtitles: z.object({ enabled: z.boolean().default(true) }).strict().default({ enabled: true }),
-  metadata: z.record(z.string().max(100), z.union([z.string().max(500), z.number(), z.boolean(), z.null()])).optional(),
+  metadata: z.record(z.string().max(100), z.union([z.string().max(500), z.number(), z.boolean(), z.null(), z.array(z.string().max(200)).max(10)])).optional(),
   visualOverrides: VisualOverridesSchema.optional(),
 }).strict();
 

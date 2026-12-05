@@ -109,12 +109,27 @@ ${scriptContract}`;
     if (d.voice && d.voice !== 'auto') audio.voice = d.voice;
     if (d.voiceSpeed != null && Number.isFinite(Number(d.voiceSpeed))) audio.speed = Number(d.voiceSpeed);
     if (d.music && d.music !== 'auto') audio.music = d.music;
+    const range = d.durationRanges?.[idea.format];
+    const output = d.durationMode === 'fixed'
+      ? {
+          durationSeconds: Number(d.durationSeconds || idea.durationSeconds),
+          durationMode: 'exact',
+          aspectRatio: idea.format === 'shorts' ? '9:16' : '16:9',
+          resolution: '1080p',
+        }
+      : {
+          durationMode: 'auto',
+          ...(range ? { durationRange: range } : {}),
+          aspectRatio: idea.format === 'shorts' ? '9:16' : '16:9',
+          resolution: '1080p',
+        };
     return {
       prompt, profileId: channel.id, niche: channel.niche,
-      output: { durationSeconds: idea.durationSeconds, aspectRatio: idea.format === 'shorts' ? '9:16' : '16:9', resolution: '1080p' },
+      output,
       creative, audio, subtitles: { enabled: d.subtitles },
       metadata: {
         source: 'channel-director', channelId: channel.id, ideaId: idea.id, title: idea.title,
+        titleOptions: (idea.titleCandidates || []).map((c) => c?.text).filter(Boolean),
         contentType: meditation ? 'meditation' : d.contentType,
         format: idea.format, trafficStrategy: idea.trafficStrategy, primaryKeyword: idea.primaryKeyword,
         thumbnailConcept: idea.thumbnailConcept,

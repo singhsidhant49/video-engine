@@ -54,7 +54,7 @@ const channelDirector = new ChannelDirectorService({ store: channelStore, videoS
 const youtubePublisher = (config.server.youtubePublishingEnabled || config.server.youtubeAnalyticsEnabled)
   ? new YouTubePublisherService({ store: channelStore, videoService: videoJobService })
   : null;
-const channelScheduler = new ChannelScheduler({ store: channelStore, director: channelDirector, videoService: videoJobService, publisher: youtubePublisher, publishingEnabled: config.server.youtubePublishingEnabled });
+const channelScheduler = new ChannelScheduler({ store: channelStore, director: channelDirector, videoService: videoJobService, publisher: youtubePublisher, publishingEnabled: config.server.youtubePublishingEnabled, settingsStore: studioSettingsStore });
 const production = process.env.NODE_ENV === 'production';
 const namedApiAccount = config.server.apiKeys.map((entry) => {
   const value = String(entry); const separator = value.indexOf(':');
@@ -130,11 +130,23 @@ app.get('/v1/settings', apiAuth, apiRateLimit, async (req, res, next) => {
 });
 app.patch('/v1/settings', apiAuth, apiRateLimit, async (req, res, next) => {
   try {
-    res.json(thumbnailSettingsPayload(await studioSettingsStore.update(req.ownerId, req.body)));
+    const updated = await studioSettingsStore.update(req.ownerId, req.body);
+    if (updated?.automation) {
+      if (process.env.CHANNEL_MIN_PRODUCTION_GAP_MS == null && process.env.NODE_ENV !== 'test') {
+        channelScheduler.minProductionGapMs = updated.automation.minProductionGapMinutes * 60_000;
+      }
+      if (process.env.CHANNEL_MIN_PUBLISH_GAP_MS == null && process.env.NODE_ENV !== 'test') {
+        channelScheduler.minPublishGapMs = updated.automation.minPublishGapMinutes * 60_000;
+      }
+      if (process.env.YOUTUBE_MAX_DAILY_UPLOADS == null) {
+        channelScheduler.maxDailyYouTubeUploads = updated.automation.maxDailyYouTubeUploads;
+      }
+    }
+    res.json(thumbnailSettingsPayload(updated));
   } catch (error) { next(error); }
 });
 app.use('/v1', apiAuth, apiRateLimit,
-  createChannelApiRouter({ store: channelStore, director: channelDirector, videoService: videoJobService, publisher: youtubePublisher, publishingEnabled: config.server.youtubePublishingEnabled, scheduler: channelScheduler }),
+  createChannelApiRouter({ store: channelStore, director: channelDirector, videoService: videoJobService, publisher: youtubePublisher, publishingEnabled: config.server.youtubePublishingEnabled, scheduler: channelScheduler, settingsStore: studioSettingsStore }),
   createVideoApiRouter({ service: videoJobService }));
 
 // Serve static assets (audio, videos, media, public files)

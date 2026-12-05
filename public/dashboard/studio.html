@@ -88,29 +88,25 @@
         <div class="page-intro">
           <div>
             <p class="eyebrow">CONTENT CALENDAR</p>
-            <h2>Produced videos &amp; YouTube release schedule.</h2>
-            <p>Only finished produced videos appear here. Drag videos onto any day to reschedule, click a video to preview its YouTube title, description &amp; thumbnail, or click Post Now.</p>
+            <h2>Your completed videos &amp; upload schedule.</h2>
+            <p>Drag any video onto a day to reschedule it, click a video to watch or download it, or click Post Now to upload to YouTube.</p>
           </div>
           <div class="pill-tabs" role="tablist" aria-label="Calendar view">
             <button type="button" data-calendar-view="month" class="active">Month</button>
             <button type="button" data-calendar-view="week">Week</button>
-            <button type="button" data-calendar-view="agenda">Agenda</button>
+            <button type="button" data-calendar-view="agenda">List</button>
           </div>
         </div>
         <div class="calendar-controls filter-bar">
           <label class="field"><span>Channel</span><select id="calendarChannelFilter"><option value="">All channels</option></select></label>
-          <label class="field"><span>Status</span><select id="calendarStatusFilter"><option value="">All produced videos</option><option value="ready">Ready to post</option><option value="publishing">Publishing</option><option value="published">Published</option><option value="publish_failed">Publish failed</option></select></label>
-          <label class="field"><span>Format</span><select id="calendarFormatFilter"><option value="">All formats</option><option value="shorts">Shorts (9:16)</option><option value="landscape">Landscape (16:9)</option></select></label>
-          <label class="field"><span>Schedule</span><select id="calendarScheduleFilter"><option value="">Scheduled &amp; unscheduled</option><option value="scheduled">Scheduled only</option><option value="unscheduled">Unscheduled only</option></select></label>
-          <label class="field"><span>From date</span><input id="calendarDateFrom" type="date"></label>
-          <label class="field"><span>To date</span><input id="calendarDateTo" type="date"></label>
-          <label class="field"><span>Search</span><input id="calendarSearchInput" type="search" placeholder="Search title or keyword…"></label>
+          <label class="field"><span>Status</span><select id="calendarStatusFilter"><option value="">All videos</option><option value="ready">Ready to post</option><option value="published">Published</option><option value="publish_failed">Failed</option></select></label>
+          <label class="field"><span>Type</span><select id="calendarFormatFilter"><option value="">All</option><option value="shorts">Shorts</option><option value="landscape">Long videos</option></select></label>
+          <label class="field"><span>Search</span><input id="calendarSearchInput" type="search" placeholder="Search video title…"></label>
           <div class="calendar-nav-group">
             <button class="button secondary sm" id="calendarPrevMonth" type="button">← Prev</button>
             <strong id="calendarMonthLabel" class="calendar-period-label"></strong>
             <button class="button secondary sm" id="calendarNextMonth" type="button">Next →</button>
             <button class="button secondary sm" id="calendarTodayBtn" type="button">Today</button>
-            <button class="button secondary sm" id="calendarClearFilters" type="button">Reset</button>
             <button class="button secondary sm" id="refreshCalendar" type="button">Refresh</button>
           </div>
         </div>
@@ -128,7 +124,7 @@
             <p>See exact next cron invocation times for every channel, alternating round-robin production order, YouTube publish spacing, and live API cooldowns.</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="button secondary" id="scheduleRebalanceBtn" type="button">Sync &amp; Rebalance Auto-Strategy</button>
+            <button class="button secondary" id="scheduleRebalanceBtn" type="button">Sync &amp; Redo All Channel Schedules</button>
             <button class="button primary" id="refreshScheduleBtn" type="button">Refresh</button>
           </div>
         </div>
@@ -211,7 +207,7 @@
             <p>Connect YouTube channels individually, define visual style and duration guardrails, and enable autonomous ideation, packaging, production, and calendar scheduling.</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="button secondary" id="rebalancePortfolioBtn" type="button">Sync &amp; Rebalance Auto-Strategy</button>
+            <button class="button secondary" id="rebalancePortfolioBtn" type="button">Sync &amp; Redo All Channel Schedules</button>
             <button class="button primary" id="newChannel">New channel</button>
           </div>
         </div>
@@ -350,6 +346,40 @@
           <p id="thumbnailSettingsMessage" class="muted"></p>
           <div class="submit-row"><span></span><button class="button primary" id="saveThumbnailSettings" type="submit">Save thumbnail settings</button></div>
         </form>
+        <div class="section-head"><div><p class="eyebrow">AUTOMATION &amp; PACING</p><h2>Weekly upload cadence &amp; rate-limit spacing</h2></div></div>
+        <form id="automationSettingsForm" class="panel">
+          <p class="muted">Set how many Long-form videos and Shorts each channel produces per week, plus the cooldown gap between video generations so Pexels, stock APIs, and CPU resources never exhaust.</p>
+          <div class="form-grid" style="margin-top:12px">
+            <label class="field">
+              <span>Long videos / week (per channel)</span>
+              <input id="autoLandscapePerWeek" type="number" min="0" max="7" value="2" required>
+            </label>
+            <label class="field">
+              <span>Shorts / week (per channel)</span>
+              <input id="autoShortsPerWeek" type="number" min="0" max="7" value="4" required>
+            </label>
+            <label class="field">
+              <span>Gap between video generations (minutes)</span>
+              <input id="autoMinProductionGapMinutes" type="number" min="1" max="120" value="12" required>
+            </label>
+            <label class="field">
+              <span>Gap between YouTube uploads (minutes)</span>
+              <input id="autoMinPublishGapMinutes" type="number" min="1" max="120" value="10" required>
+            </label>
+            <label class="field">
+              <span>Max daily YouTube uploads (quota guard)</span>
+              <input id="autoMaxDailyUploads" type="number" min="1" max="100" value="6" required>
+            </label>
+          </div>
+          <p id="automationSettingsMessage" class="muted"></p>
+          <div class="submit-row">
+            <span></span>
+            <div class="row-actions">
+              <button class="button secondary" id="saveAutomationSettingsOnly" type="button">Save only</button>
+              <button class="button primary" id="saveAndSyncAutomationSettings" type="submit">Save &amp; Sync All Channels</button>
+            </div>
+          </div>
+        </form>
         <div class="section-head"><div><p class="eyebrow">ADMINISTRATION</p><h2>Administrator accounts</h2></div></div>
         <div class="settings-grid">
           <form id="adminUserForm" class="panel">
@@ -389,82 +419,12 @@
             <label class="check-card"><input id="channelAutoScheduleCalendar" type="checkbox" checked><span><strong>Auto-assign calendar slots</strong><small>Assign next open publish date/time automatically.</small></span></label>
           </div>
           <div id="channelAutomationFields" class="form-grid" hidden>
-            <label class="field wide"><span>Posting strategy mode</span><select id="channelStrategyMode">
-              <option value="auto" selected>Auto-Pilot (staggered across all channels &amp; YouTube quota)</option>
-              <option value="manual">Manual (keep my exact custom schedule)</option>
-            </select></label>
             <div class="field wide schedule-picker-card">
               <div class="schedule-picker-head">
-                <span>Format rotation by day of week (optional)</span>
-                <small class="muted">Assign which days produce Shorts vs. Long-form</small>
+                <span>Automatic Channel Timing &amp; Rotation</span>
+                <small id="channelAutoScheduleSummary" class="muted">Automatically staggered &amp; synced across all channels when saved.</small>
               </div>
-              <div class="schedule-picker-grid">
-                <div class="field">
-                  <span>Shorts days</span>
-                  <div id="channelShortsDays" class="weekday-pills">
-                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="1">Mon</button>
-                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="2">Tue</button>
-                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="3">Wed</button>
-                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="4">Thu</button>
-                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="5">Fri</button>
-                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="6">Sat</button>
-                    <button type="button" class="weekday-pill" data-format-day="shorts" data-dow="0">Sun</button>
-                  </div>
-                </div>
-                <div class="field">
-                  <span>Long-form (16:9) days</span>
-                  <div id="channelLandscapeDays" class="weekday-pills">
-                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="1">Mon</button>
-                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="2">Tue</button>
-                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="3">Wed</button>
-                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="4">Thu</button>
-                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="5">Fri</button>
-                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="6">Sat</button>
-                    <button type="button" class="weekday-pill" data-format-day="landscape" data-dow="0">Sun</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div class="field wide schedule-picker-card">
-              <div class="schedule-picker-head">
-                <span>Production schedule · date &amp; time</span>
-                <small id="channelScheduleSummary" class="muted">Daily at 12:00 (Asia/Calcutta) · cron 0 12 * * *</small>
-              </div>
-              <div class="schedule-picker-grid">
-                <label class="field"><span>Frequency</span><select id="channelScheduleFreq">
-                  <option value="daily" selected>Every day</option>
-                  <option value="weekly">Selected days of week</option>
-                  <option value="monthly">Monthly on date</option>
-                  <option value="custom">Custom cron</option>
-                </select></label>
-                <label class="field" id="channelScheduleTimeField"><span>Time</span><input id="channelScheduleTime" type="time" value="12:00"></label>
-                <label class="field" id="channelScheduleDateField" hidden><span>Day of month (date)</span><input id="channelScheduleDate" type="date"></label>
-                <label class="field" id="channelScheduleCronField" hidden><span>Custom cron expression</span><input id="channelCron" value="0 12 * * *" placeholder="0 12 * * *"></label>
-              </div>
-              <div id="channelScheduleWeekdays" class="weekday-pills" hidden>
-                <button type="button" class="weekday-pill" data-dow="1">Mon</button>
-                <button type="button" class="weekday-pill" data-dow="2">Tue</button>
-                <button type="button" class="weekday-pill" data-dow="3">Wed</button>
-                <button type="button" class="weekday-pill" data-dow="4">Thu</button>
-                <button type="button" class="weekday-pill" data-dow="5">Fri</button>
-                <button type="button" class="weekday-pill" data-dow="6">Sat</button>
-                <button type="button" class="weekday-pill" data-dow="0">Sun</button>
-              </div>
-            </div>
-            <div class="field wide schedule-picker-card">
-              <div class="schedule-picker-head">
-                <span>Calendar release slot</span>
-                <small id="channelPublishSummary" class="muted">Same as production schedule</small>
-              </div>
-              <div class="schedule-picker-grid">
-                <label class="field"><span>Release slot mode</span><select id="channelPublishMode">
-                  <option value="same" selected>Same as production schedule</option>
-                  <option value="custom_time">Different release time</option>
-                  <option value="custom_cron">Custom release cron</option>
-                </select></label>
-                <label class="field" id="channelPublishTimeField" hidden><span>Release time</span><input id="channelPublishTime" type="time" value="18:00"></label>
-                <label class="field" id="channelPublishCronField" hidden><span>Custom release cron</span><input id="channelPublishCron" placeholder="Defaults to production schedule"></label>
-              </div>
+              <p class="muted" style="margin:0;font-size:12px">Production times, Shorts vs. Long-Form days, and peak YouTube release slots are automatically balanced across all channels so nothing collides. Use <strong>Sync &amp; Redo All Channel Schedules</strong> anytime to recalculate all channels.</p>
             </div>
             <label class="field"><span>Timezone</span><input id="channelTimezone" value="Asia/Calcutta" list="channelTimezoneOptions">
               <datalist id="channelTimezoneOptions">
@@ -528,7 +488,7 @@
   <dialog id="ideaEditDialog" class="calendar-inspector-dialog">
     <form method="dialog" id="ideaEditForm" class="dialog-form">
       <div class="dialog-head">
-        <div><p class="eyebrow">YOUTUBE CALENDAR INSPECTOR</p><h2 id="ideaEditHeading">Video &amp; Schedule</h2></div>
+        <div><p class="eyebrow">VIDEO PREVIEW &amp; SCHEDULE</p><h2 id="ideaEditHeading">Video &amp; Schedule</h2></div>
         <button class="icon-button" value="cancel" aria-label="Close">×</button>
       </div>
       <div class="dialog-body">

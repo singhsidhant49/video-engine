@@ -148,7 +148,7 @@ function titleSimilarity(left, right) {
   return intersection / new Set([...a, ...b]).size;
 }
 
-export function scoreTitle(title) {
+export function scoreTitle(title, { primaryKeyword = '', format = 'landscape', thumbnailOverlayText = '' } = {}) {
   const value = String(title || '').trim();
   const isBilingualHindi = /[\u0900-\u097F]/.test(value) && /[A-Za-z]{2,}/.test(value);
   let score = 48;
@@ -157,6 +157,10 @@ export function scoreTitle(title) {
     else if (value.length <= 96) score += 14;
     else score -= 14;
     score += 6; // Dual-script Hindi + English searchability boost
+  } else if (format === 'shorts') {
+    if (value.length >= 24 && value.length <= 55) score += 24;
+    else if (value.length <= 65) score += 14;
+    else if (value.length > 72) score -= 16;
   } else {
     if (value.length >= 28 && value.length <= 58) score += 24;
     else if (value.length <= 68) score += 14;
@@ -166,6 +170,23 @@ export function scoreTitle(title) {
   if (/\d/.test(value)) score += 5;
   if (/[:?!|—]/.test(value)) score += 5;
   if (WEAK.test(value)) score -= 28;
+  // Keyword front-loading bonus for YouTube Search & mobile browse truncation
+  const kwTokens = String(primaryKeyword || '').toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) || [];
+  if (kwTokens.length) {
+    const lowerTitle = value.toLowerCase();
+    const headTitle = lowerTitle.slice(0, 50);
+    const headHits = kwTokens.filter((t) => headTitle.includes(t)).length;
+    const anyHits = kwTokens.filter((t) => lowerTitle.includes(t)).length;
+    if (headHits >= Math.min(2, kwTokens.length)) score += 8;
+    else if (anyHits >= Math.min(2, kwTokens.length)) score += 4;
+  }
+  // Penalize repeating the exact thumbnail overlay text instead of splitting information
+  const overlayTokens = String(thumbnailOverlayText || '').toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) || [];
+  if (overlayTokens.length >= 2) {
+    const lowerTitle = value.toLowerCase();
+    const overlap = overlayTokens.filter((t) => lowerTitle.includes(t)).length / overlayTokens.length;
+    if (overlap >= 0.8) score -= 10;
+  }
   return Math.max(1, Math.min(100, Math.round(score)));
 }
 
@@ -725,7 +746,7 @@ function heuristicIdeas(channel, count, history, performance) {
     };
     const range = ranges[format] || (format === 'shorts' ? { min: 20, max: 60 } : { min: 120, max: 600 });
     const trafficStrategy = ['search_first', 'browse_first'][results.length % 2];
-    const depth = trafficStrategy === 'search_first' ? 0.68 : 0.48;
+    const depth = trafficStrategy === 'search_first' ? 0.42 : 0.35;
     const selectedDuration = channel.productionDefaults?.durationMode === 'fixed'
       ? Number(channel.productionDefaults.durationSeconds || range.min)
       : Math.round(range.min + ((range.max - range.min) * depth));
@@ -930,7 +951,7 @@ IDEATION RULES:
 - Match the channel archetype, authority level, production resources, primary goal, positioning, and differentiator. A new channel must not target only saturated head terms.
 - Treat competitor names only as research targets and differentiation context; never copy titles, scripts, branding, or unverified claims.
 - Rank each idea across audience demand, click potential, production feasibility, and niche fit. compositeScore is their integer total from 4-40.
-- Choose format and exact duration independently for each topic. Use the shortest duration that completely delivers the promise; never pad.
+- Choose format and target duration independently for each topic inside the channel's min-max bounds. Aim for the natural sweet spot between min and max that completely delivers the story without filler; NEVER stretch or pad toward the maximum duration.
 - Title & Thumbnail Packaging (TOP-CHANNEL CTR STANDARD): Model titles after viral top YouTube creators (Veritasium, Johnny Harris, Ali Abdaal, Dhruv Rathee, Think School): open an irresistible curiosity gap, highlight a hidden mechanism, counter-intuitive mistake, or high personal stakes, and keep the core hook inside the first 45 characters. NEVER write boring academic titles ("An Overview of...", "Understanding...", "The Truth About..."). Title and thumbnail must split information instead of repeating one another. Thumbnail overlayText MUST be a 100% GRAMMATICALLY COMPLETE, punchy 2–5 word hook (3–6 words in Hindi, e.g. "YOUR BRAIN WON'T STOP", "THEY'RE LOSING INTEREST"), NEVER generic slogans ("WHY?", "BEFORE AFTER", "WATCH THIS") or cut-off sentence fragments, paired with one expressive visual subject and strong dark/subject contrast readable on a phone screen.
 - A Short needs a 1-3 second scroll stop and frequent resets; landscape needs Grab 0-5s, Promise 5-15s, Stakes 15-30s, meaningful developments, and a final payoff.
 - Do not fabricate search volume, trends, competitor findings, RPM, facts, or sources. When live research is unavailable, use tier estimates and set evidenceSource to the channel inputs used.

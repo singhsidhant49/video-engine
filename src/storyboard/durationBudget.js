@@ -25,15 +25,28 @@ export function calculateDurationBudget({
   format = 'landscape',
   style,
   speechRateWps = DEFAULT_SPEECH_RATE_WPS,
+  durationRange = null,
 } = {}) {
   const target = Math.max(15, Number(targetDurationSec) || 75);
   const toleranceRatio = 0.05; // ±5% target tolerance
   const hardToleranceRatio = 0.10; // ±10% hard QC boundary
 
-  const allowedMinDuration = Number((target * (1 - toleranceRatio)).toFixed(2));
-  const allowedMaxDuration = Number((target * (1 + toleranceRatio)).toFixed(2));
-  const hardMinDuration = Number((target * (1 - hardToleranceRatio)).toFixed(2));
-  const hardMaxDuration = Number((target * (1 + hardToleranceRatio)).toFixed(2));
+  const hasRange = durationRange && Number.isFinite(Number(durationRange.min)) && Number.isFinite(Number(durationRange.max)) && Number(durationRange.min) <= Number(durationRange.max);
+  const rangeMin = hasRange ? Math.max(15, Number(durationRange.min)) : null;
+  const rangeMax = hasRange ? Math.max(rangeMin, Number(durationRange.max)) : null;
+
+  const allowedMinDuration = hasRange
+    ? Number(rangeMin.toFixed(2))
+    : Number((target * (1 - toleranceRatio)).toFixed(2));
+  const allowedMaxDuration = hasRange
+    ? Number(rangeMax.toFixed(2))
+    : Number((target * (1 + toleranceRatio)).toFixed(2));
+  const hardMinDuration = hasRange
+    ? Number((rangeMin * (1 - hardToleranceRatio)).toFixed(2))
+    : Number((target * (1 - hardToleranceRatio)).toFixed(2));
+  const hardMaxDuration = hasRange
+    ? Number((rangeMax * (1 + hardToleranceRatio)).toFixed(2))
+    : Number((target * (1 + hardToleranceRatio)).toFixed(2));
 
   // Breathing room reserve: opening pause, closing tail hold, and inter-beat pauses
   // YouTube Shorts uses tighter holds to immediately capture attention and loop seamlessly
@@ -45,12 +58,12 @@ export function calculateDurationBudget({
 
   const targetNarrationSec = Number(Math.max(10, target - totalReserveSec).toFixed(2));
   const targetWords = Math.round(targetNarrationSec * speechRateWps);
-  const minWords = isShorts
-    ? Math.max(10, Math.round(targetWords * 0.88))
-    : Math.round(targetWords * 0.93);
-  const maxWords = isShorts
-    ? Math.max(Math.round(targetWords * 1.15), targetWords + 10)
-    : Math.max(Math.round(targetWords * 1.05), targetWords + 8);
+  const minWords = hasRange
+    ? Math.max(10, Math.round(Math.max(10, rangeMin - totalReserveSec) * speechRateWps))
+    : (isShorts ? Math.max(10, Math.round(targetWords * 0.88)) : Math.round(targetWords * 0.93));
+  const maxWords = hasRange
+    ? Math.max(targetWords + 10, Math.round(Math.max(10, rangeMax - totalReserveSec) * speechRateWps))
+    : (isShorts ? Math.max(Math.round(targetWords * 1.15), targetWords + 10) : Math.max(Math.round(targetWords * 1.05), targetWords + 8));
 
   // Target scene count: each scene is an authored Content Beat
   // Shorts: faster visual changes every 3.5-5.5s (higher beat density)
@@ -116,6 +129,7 @@ export function calculateDurationBudget({
 
   return {
     targetDurationSec: target,
+    durationRange: hasRange ? { min: rangeMin, max: rangeMax } : null,
     format,
     style,
     toleranceRatio,

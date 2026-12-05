@@ -359,11 +359,11 @@ export async function searchMediaBank(queryText, { mediaType = 'all', orientatio
 
   for (const asset of catalog.assets) {
     if (asset.verificationStatus === 'quarantined') continue;
-    // saved-from-web are transient web downloads from past runs; only search curated bank unless explicitly requested
-    if (asset.category === 'saved-from-web' && category !== 'saved-from-web') continue;
+    const assetType = asset.mediaType || asset.type;
+    // Allow verified saved videos to be reused across runs; only skip transient saved-from-web still images unless explicitly requested.
+    if (asset.category === 'saved-from-web' && assetType !== 'video' && category !== 'saved-from-web') continue;
     // Media type filter
     if (mediaType !== 'all') {
-      const assetType = asset.mediaType || asset.type;
       if (mediaType === 'video' && assetType !== 'video') continue;
       if (mediaType === 'image' && assetType !== 'image') continue;
     }
@@ -402,8 +402,9 @@ export async function searchMediaBank(queryText, { mediaType = 'all', orientatio
 
     if (matchedTerms === 0) continue;
 
-    // Normalize score by token count
-    const normalizedScore = (score / (searchTokens.length * 3.0)) * (matchedTerms / searchTokens.length);
+    // Balanced relevance score: rewards strong tag/subject hits even on longer multi-word scene queries
+    const denom = Math.max(1, Math.min(searchTokens.length, 3) * 3.0);
+    const normalizedScore = Math.min(1, (score / denom) * 0.75 + (matchedTerms / searchTokens.length) * 0.25);
 
     // Orientation match bonus
     let orientationBonus = 0;
@@ -512,7 +513,7 @@ export async function recordMediaInBank({
     // the downloaded pixels. Persist only intrinsic/pixel-grounded metadata.
     const derivedTags = [...new Set([
       targetCat,
-      ...keywords(`${description} ${label}`),
+      ...keywords(`${description} ${label} ${isVideo ? query : ''}`),
       ...(candidate?.tags || []),
       ...(inspection?.visibleObjects || []),
     ])];
@@ -527,6 +528,7 @@ export async function recordMediaInBank({
       extension: ext,
       width: width || candidate?.width || 1920,
       height: height || candidate?.height || 1080,
+      durationSeconds: Number(candidate?.durationSeconds || candidate?.duration || 0) || null,
       aspectRatio: Number((width && height ? width / height : 1.7778).toFixed(4)),
       orientation: (width && height && width < height) ? 'portrait' : 'landscape',
       tags: derivedTags,

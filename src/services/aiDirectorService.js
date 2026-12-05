@@ -298,7 +298,7 @@ function heuristicDuration(topic, format, range) {
   const words = String(topic || '').trim().split(/\s+/).filter(Boolean).length;
   const depthSignals = (String(topic || '').match(/\b(?:why|how|history|science|evidence|investigat|complete|guide|explained|versus|future|cause|effect)\w*/gi) || []).length;
   const depth = Math.min(1, (words / 45) + (depthSignals * 0.12));
-  const ratio = format === 'shorts' ? 0.35 + (depth * 0.45) : 0.25 + (depth * 0.55);
+  const ratio = format === 'shorts' ? 0.30 + (depth * 0.35) : 0.25 + (depth * 0.40);
   return Math.round(range.min + ((range.max - range.min) * ratio));
 }
 
@@ -998,7 +998,9 @@ export async function generateDirectorPlan({
         content: `${brief}\nVideo Title: "${outline?.title || topic}". Style: "${outline?.style || style || 'minimal_premium'}".\n` +
           `GENRE EDITORIAL GUIDANCE:\n${genre.toneGuidance}\n${genre.visualGuidance}${artDirectionGuidance}\n\n` +
           `STRICT DURATION & WORD BUDGET:\n` +
-          `- Total narration length: EXACTLY ${budget.targetWords} words (minimum ${budget.minWords} words, ABSOLUTE CEILING: ${budget.maxWords} words).\n` +
+          (budget.durationRange
+            ? `- Natural narration length: between ${budget.minWords} and ${budget.maxWords} words (sweet spot ~${budget.targetWords} words). Tell a complete, tightly paced story without stretching or padding toward the maximum.\n`
+            : `- Total narration length: EXACTLY ${budget.targetWords} words (minimum ${budget.minWords} words, ABSOLUTE CEILING: ${budget.maxWords} words).\n`) +
           `- Total scenes: EXACTLY ${budget.targetSceneCount} content beats.\n` +
           (selectedOutlineHook ? `- Opening contract: begin the first scene with this approved spoken hook exactly: "${selectedOutlineHook.narration}"\n` : '') +
           (isAiWorkflow ? `- AI Image Prompts (Projection Sequence): In each scene object, author "imagePrompt": string (a provider-neutral, concrete scene prompt matching the ${styleName} style). Build a literal visual projection of that sentence's spoken action: specify visible subject, exact physical gesture, objects/props in hand, environment details, camera angle, and continuity traits. Never write generic location wallpapers or include text/captions.\n` : '') +
@@ -1113,6 +1115,8 @@ async function planLongForm(llm, brief, target, budget = null, genre = getGenreD
     ...(isAiWorkflow ? { imageSource: 'ai', imageStyle, customStylePrompt } : {}),
   };
 }
+
+
 
 // ─── Validation / normalisation ────────────────────────────────────────────
 
@@ -1570,6 +1574,8 @@ export function normalizePlan(raw, { topic = '', niche = '', format = 'shorts', 
   };
 }
 
+
+
 /** Validate narrative progression, hook curiosity, redundancy, and hook-to-payoff closure. */
 export function validateContentQuality({ scenes = [], claims = [] } = {}) {
   const allowUnverified = String(process.env.ALLOW_UNVERIFIED_CLAIMS || 'true').toLowerCase() === 'true';
@@ -1665,6 +1671,8 @@ export function validateContentQuality({ scenes = [], claims = [] } = {}) {
   };
 }
 
+
+
 /** Repair unsupported exact claims once without weakening the source gate. */
 export async function repairUnverifiedClaims(plan, llm = llmConfig()) {
   const targets = (plan?.claims || []).filter((claim) => claim.type === 'statistic' && claim.status === 'unverified');
@@ -1738,3 +1746,74 @@ export function demoPlan() {
     ],
   };
 }
+
+/**
+ * Generate an SEO-optimized YouTube packaging metadata bundle (above-the-fold
+ * hook, key takeaways, bilingual search summary, video-specific tags, and a
+ * pinned-comment prompt) using the configured LLM, with graceful null fallback
+ * when offline or unconfigured.
+ */
+export async function generateSeoPackage(plan = {}, { metadata = {}, format = 'landscape', llm = llmConfig(), call = callJson } = {}) {
+  if (!llm) return null;
+  const title = str(metadata.title || plan.title || plan.topic || '');
+  const topic = str(plan.topic || title);
+  const niche = str(plan.niche || metadata.niche || '');
+  const primaryKeyword = str(metadata.primaryKeyword || '');
+  const language = str(plan.language || metadata.language || 'en').toLowerCase();
+  const isHindi = language.startsWith('hi') || /[\u0900-\u097F]/.test(`${title} ${plan.script || ''}`);
+  const isShorts = format === 'shorts';
+  const sceneSummaries = (plan.scenes || [])
+    .slice(0, 12)
+    .map((s, idx) => `${idx + 1}. ${str(s.narration || '').slice(0, 160)}`)
+    .filter(Boolean)
+    .join('\n');
+
+  const system = `You are a YouTube SEO & packaging strategist for top-performing channels. Generate high-CTR, search-indexed metadata that feels human, intriguing, and accurate to the video script. Return JSON only.`;
+  const user = [
+    `Video Title: "${title}"`,
+    `Format: ${isShorts ? 'YouTube Shorts (vertical <60s)' : 'Landscape YouTube Video'}`,
+    `Language: ${isHindi ? 'Hindi (Devanagari + English/Hinglish search audience)' : 'English'}`,
+    niche ? `Niche: ${niche}` : '',
+    primaryKeyword ? `Primary Target Keyword: "${primaryKeyword}"` : '',
+    `Topic: ${topic}`,
+    sceneSummaries ? `Script Beats:\n${sceneSummaries}` : '',
+    '',
+    'REQUIREMENTS:',
+    `- "seoHook": Write 1-2 compelling sentences (140-210 chars) for the top of the YouTube description (above the "Show more" fold). Naturally weave in the primary keyword and the core curiosity hook WITHOUT copying the spoken narration verbatim and WITHOUT robotic labels like "Topic:".`,
+    isShorts
+      ? `- "keyTakeaways": [] (keep Shorts descriptions ultra-short).`
+      : `- "keyTakeaways": Array of 3 crisp bullet strings (8-14 words each) highlighting what viewers will learn without spoiling the final payoff.`,
+    isHindi
+      ? `- "bilingualSummary": 1-2 natural English sentences (with Hinglish/English search terms) explaining what this Hindi video covers so English & Hinglish searchers discover it.`
+      : `- "bilingualSummary": ""`,
+    `- "seoTags": Array of 10-14 high-intent YouTube search tags (<= 30 chars each). Include the primary keyword, specific entities/concepts from the script, "why/how" long-tail queries${isHindi ? ', AND Romanized Hinglish search phrases (e.g. "dimag kaise kaam karta hai") alongside Hindi/English terms' : ''}.`,
+    `- "pinnedComment": 1 short, intriguing question tied to the video to pin in the comments and spark discussion${isHindi ? ' (in natural Hindi + English)' : ''}.`,
+    `- "ctaLine": 1 natural, non-spammy call-to-action matching the channel tone${isHindi ? ' (Hindi + English)' : ''}.`,
+    '',
+    'Return JSON: {"seoHook": string, "keyTakeaways": string[], "bilingualSummary": string, "seoTags": string[], "pinnedComment": string, "ctaLine": string}',
+  ].filter(Boolean).join('\n');
+
+  try {
+    const res = await call(llm, [{ role: 'system', content: system }, { role: 'user', content: user }], {
+      temperature: 0.4,
+      retries: 1,
+      timeoutMs: 25_000,
+    });
+    if (!res || typeof res !== 'object') return null;
+    const cleanList = (arr, maxLen, itemMaxChars) => [...new Set(
+      (Array.isArray(arr) ? arr : []).map((v) => str(v).slice(0, itemMaxChars)).filter(Boolean),
+    )].slice(0, maxLen);
+    return {
+      seoHook: str(res.seoHook).slice(0, 260),
+      keyTakeaways: isShorts ? [] : cleanList(res.keyTakeaways, 3, 120),
+      bilingualSummary: isHindi ? str(res.bilingualSummary).slice(0, 260) : '',
+      seoTags: cleanList(res.seoTags, 15, 30),
+      pinnedComment: str(res.pinnedComment).slice(0, 220),
+      ctaLine: str(res.ctaLine).slice(0, 200),
+    };
+  } catch {
+    return null;
+  }
+}
+
+

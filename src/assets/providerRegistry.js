@@ -44,7 +44,8 @@ export const localAssetProvider = createProvider({
   supports: mediaRequest,
   search: async (request) => {
     const mediaType = request.preferredSource === 'video' && request.allowImageFallback !== true ? 'video' : 'all';
-    return searchQueries(request, (query) => searchImageBank(query, { limit: 2, mediaType }), 'local-bank');
+    const orientation = request.constraints?.orientation || 'any';
+    return searchQueries(request, (query) => searchImageBank(query, { limit: 2, mediaType, orientation }), 'local-bank');
   },
 });
 
