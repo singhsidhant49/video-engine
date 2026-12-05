@@ -148,46 +148,111 @@ function titleSimilarity(left, right) {
   return intersection / new Set([...a, ...b]).size;
 }
 
-export function scoreTitle(title, { primaryKeyword = '', format = 'landscape', thumbnailOverlayText = '' } = {}) {
+const UNSUPPORTED_CLICKBAIT_RE = /\b(?:100% guaranteed|miracle cure|doctors hate|get rich overnight|secret they hid|instant cure|proven forever)\b|गारंटीड इलाज|रातोंरात अमीर/i;
+
+export function descriptionSimilarity(left = '', right = '') {
+  const a = canonicalTokens(left);
+  const b = canonicalTokens(right);
+  return jaccardSets(a, b);
+}
+
+export function scoreTitle(title, {
+  primaryKeyword = '',
+  format = 'landscape',
+  thumbnailOverlayText = '',
+  niche = '',
+  contentType = '',
+} = {}) {
   const value = String(title || '').trim();
-  const isBilingualHindi = /[\u0900-\u097F]/.test(value) && /[A-Za-z]{2,}/.test(value);
-  let score = 48;
-  if (isBilingualHindi) {
-    if (value.length >= 34 && value.length <= 88) score += 24;
-    else if (value.length <= 96) score += 14;
-    else score -= 14;
-    score += 6; // Dual-script Hindi + English searchability boost
-  } else if (format === 'shorts') {
-    if (value.length >= 24 && value.length <= 55) score += 24;
-    else if (value.length <= 65) score += 14;
-    else if (value.length > 72) score -= 16;
+  if (!value) return 1;
+  const isHindi = /[\u0900-\u097F]/.test(value);
+  const isBilingualHindi = isHindi && /[A-Za-z]{2,}/.test(value);
+  const isSleepOrMeditation = /meditat|sleep|calm|bedtime|affirm|ध्यान|नींद/i.test(`${niche} ${contentType}`);
+  let score = 50;
+
+  // Enforce actual YouTube 100-char limit; treat shorter lengths as soft targets
+  if (value.length > 100) score -= 30;
+  else if (format === 'shorts') {
+    if (value.length >= 20 && value.length <= 58) score += 18;
+    else if (value.length <= 75) score += 12;
+    else score += 4;
+  } else if (isHindi || isBilingualHindi) {
+    if (value.length >= 24 && value.length <= 85) score += 18;
+    else if (value.length <= 98) score += 10;
   } else {
-    if (value.length >= 28 && value.length <= 58) score += 24;
-    else if (value.length <= 68) score += 14;
-    else if (value.length > 75) score -= 18;
+    if (value.length >= 28 && value.length <= 68) score += 18;
+    else if (value.length <= 88) score += 10;
   }
-  score += Math.min(20, ((value.match(POWER) || []).length + (value.match(POWER_HINDI) || []).length) * 7);
-  if (/\d/.test(value)) score += 5;
-  if (/[:?!|—]/.test(value)) score += 5;
-  if (WEAK.test(value)) score -= 28;
-  // Keyword front-loading bonus for YouTube Search & mobile browse truncation
+
+  // Click appeal & specificity (without rewarding hype on calm/sleep channels)
+  if (!isSleepOrMeditation) {
+    score += Math.min(18, ((value.match(POWER) || []).length + (value.match(POWER_HINDI) || []).length) * 6);
+  }
+  if (/\d/.test(value)) score += 4;
+  if (/[:?!—]/.test(value)) score += 4;
+  if (WEAK.test(value)) score -= 24;
+  if (UNSUPPORTED_CLICKBAIT_RE.test(value)) score -= 25;
+  if (isSleepOrMeditation && MEDITATION_CLICKBAIT_RE.test(value)) score -= 28;
+
+  // Search relevance: reward natural keyword presence (softly, not stuffed)
   const kwTokens = String(primaryKeyword || '').toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) || [];
   if (kwTokens.length) {
     const lowerTitle = value.toLowerCase();
-    const headTitle = lowerTitle.slice(0, 50);
-    const headHits = kwTokens.filter((t) => headTitle.includes(t)).length;
+    const headHits = kwTokens.filter((t) => lowerTitle.slice(0, 55).includes(t)).length;
     const anyHits = kwTokens.filter((t) => lowerTitle.includes(t)).length;
     if (headHits >= Math.min(2, kwTokens.length)) score += 8;
-    else if (anyHits >= Math.min(2, kwTokens.length)) score += 4;
+    else if (anyHits >= 1) score += 4;
   }
-  // Penalize repeating the exact thumbnail overlay text instead of splitting information
+
+  // Allow meaningful keyword overlap with thumbnail; penalize only near-verbatim duplication
   const overlayTokens = String(thumbnailOverlayText || '').toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) || [];
-  if (overlayTokens.length >= 2) {
+  if (overlayTokens.length >= 3) {
     const lowerTitle = value.toLowerCase();
     const overlap = overlayTokens.filter((t) => lowerTitle.includes(t)).length / overlayTokens.length;
-    if (overlap >= 0.8) score -= 10;
+    if (overlap >= 0.9) score -= 8;
   }
   return Math.max(1, Math.min(100, Math.round(score)));
+}
+
+export function evaluateTitleCandidates(candidates = [], {
+  primaryKeyword = '',
+  format = 'landscape',
+  thumbnailOverlayText = '',
+  excludedTitles = [],
+  niche = '',
+  contentType = '',
+} = {}) {
+  const unique = [];
+  const seen = new Set();
+  for (const item of candidates) {
+    const text = String(typeof item === 'string' ? item : item?.text || item?.value || '').replace(/\s+/g, ' ').trim();
+    if (!text || seen.has(text.toLowerCase())) continue;
+    seen.add(text.toLowerCase());
+    const angle = typeof item === 'object' ? (item.angle || 'editorial') : 'editorial';
+    const isDup = excludedTitles.some((other) => {
+      const a = String(other || '').trim().toLowerCase();
+      const b = text.toLowerCase();
+      return a && b && (a === b || titleSimilarity(a, b) >= 0.72);
+    });
+    const baseScore = scoreTitle(text, { primaryKeyword, format, thumbnailOverlayText, niche, contentType });
+    const finalScore = isDup ? Math.max(1, baseScore - 40) : baseScore;
+    unique.push({
+      text: text.slice(0, 100),
+      angle,
+      score: finalScore,
+      duplicatePenalty: isDup,
+      withinYouTubeLimit: text.length <= 100,
+    });
+  }
+  unique.sort((a, b) => b.score - a.score);
+  const primary = unique[0] || null;
+  const alternatives = [];
+  for (const cand of unique.slice(1)) {
+    if (primary && titleSimilarity(primary.text, cand.text) >= 0.78) continue;
+    alternatives.push(cand);
+    if (alternatives.length >= 2) break;
+  }
+  return { primary, alternatives, evaluated: unique };
 }
 
 /** Stable production ordering. Database recency and model response order must
@@ -391,8 +456,8 @@ function buildTitleCandidates(item, selectedTitle, fallbackAngle, { isHindi = fa
     { text: `${hindiPillar} का वह पहलू जो रोज असर डालता है`, angle: 'outcome_reveal' },
     { text: `${hindiPillar} को लेकर लोग यह गलती क्यों करते हैं?`, angle: 'curiosity_gap' },
   ] : [
-    { text: `Why ${item.contentPillar || item.primaryKeyword || 'This'} Changes Everything`, angle: 'outcome_reveal' },
-    { text: `The Hidden ${item.contentPillar || item.primaryKeyword || 'Truth'} Mistake`, angle: 'curiosity_gap' },
+    { text: `Why ${item.contentPillar || item.primaryKeyword || 'This'} Matters More Than You Think`, angle: 'outcome_reveal' },
+    { text: `What Most People Miss About ${item.contentPillar || item.primaryKeyword || 'This'}`, angle: 'curiosity_gap' },
   ]);
   const normalizedSupplied = supplied
     .map((value) => (typeof value === 'string' ? { text: value, angle: 'alternative' } : value))
@@ -712,7 +777,7 @@ function heuristicIdeas(channel, count, history, performance) {
       `${pillar} को आसान शब्दों में कैसे समझें`,
       `${pillar} से जुड़े सबसे बड़े भ्रम और असली तथ्य`,
     ] : [
-      `The Hidden Truth About ${pillar}`,
+      `The Surprising Mechanism Behind ${pillar}`,
       `Why Most People Get ${pillar} Wrong`,
       `${pillar}: The Blueprint Nobody Shows You`,
       `The ${pillar} Mistake That Changes Everything`,
@@ -843,15 +908,20 @@ export function selectOptimalPackaging(idea = {}, { performanceSummary = null, r
   if (titleCandidates.length) {
     let bestIndex = 0;
     let bestScore = -Infinity;
-    const isExcluded = (text) => excludedTitles.some((other) => {
+    const isExactExcluded = (text) => excludedTitles.some((other) => {
       const a = String(other || '').trim().toLowerCase();
       const b = String(text || '').trim().toLowerCase();
-      return a && b && (a === b || titleSimilarity(a, b) >= 0.75);
+      return Boolean(a && b && a === b);
+    });
+    const isSimilarExcluded = (text) => excludedTitles.some((other) => {
+      const a = String(other || '').trim().toLowerCase();
+      const b = String(text || '').trim().toLowerCase();
+      return Boolean(a && b && titleSimilarity(a, b) >= 0.75);
     });
     const scored = titleCandidates.map((candidate, index) => {
       const baseScore = scoreTitle(candidate.text);
       const rankScore = scorePackagingTitleCandidate(candidate, { performanceSummary, recentIdeas, isMeditation })
-        - (isExcluded(candidate.text) ? 1_000 : 0);
+        - (isExactExcluded(candidate.text) ? 10_000 : isSimilarExcluded(candidate.text) ? 1_000 : 0);
       if (rankScore > bestScore) { bestScore = rankScore; bestIndex = index; }
       return { ...candidate, score: baseScore };
     });
@@ -914,10 +984,10 @@ MEDITATION & SANCTUARY CHANNEL RULES:
 - Thumbnail concepts must feel serene, restorative, and warm: peaceful landscape, twilight horizon, quiet reflection, or calm human silhouette with generous negative space and 2-3 gentle words (or serene calm affirmation like "I AM AT PEACE", "BREATHE & REST", "PEACEFUL SLEEP"). Never use shock faces, clenched stress, or warning red styling.
 ` : '';
     const hindiRules = isHindiChannel ? `
-HINDI CHANNEL LANGUAGE & BILINGUAL SEO RULES:
-- For YOUTUBE TITLES ("title" and "titleCandidates[].text"): write in BILINGUAL HINDI + ENGLISH for maximum reach and searchability (e.g., "<Punchy Everyday Hindi Curiosity Hook> | <2-4 Word English Search Keyword>" like "इमोशनल समझ में लोग यह गलती क्यों करते हैं? | Emotional Intelligence"). Keep the total title <= 90 characters and place the strongest hook in the first 45 characters.
-- For SPOKEN NARRATION & SCRIPTS ("spokenHook", "narrativeArc", "whyThisIdea"): write strictly in simple everyday conversational Hindi (आम बोलचाल की आसान हिंदी, Devanagari script only — write English loanwords phonetically like मोटिवेशन, रूटीन, इमोशनल कंट्रोल so TTS sounds 100% natural with ZERO Latin letters in speech).
-- For "thumbnailCandidates[].overlayText": write a 100% grammatically complete, punchy 3-6 word Hindi curiosity question or bold claim (NEVER truncated mid-sentence, NEVER empty "" on non-meditation thumbnails) that complements the title without repeating it.
+HINDI CHANNEL LANGUAGE & METADATA RULES:
+- For YOUTUBE TITLES ("title" and "titleCandidates[].text"): default to natural conversational Devanagari Hindi or natural mixed Hindi-English that sounds authentic to native viewers. Do NOT force English keywords after a pipe separator ("|"); use bilingual phrasing ONLY when it genuinely improves clarity, relevance, or channel performance. Respect YouTube's 100-char max without rigid word-count padding.
+- For SPOKEN NARRATION & SCRIPTS ("spokenHook", "narrativeArc", "whyThisIdea"): write in simple everyday conversational Hindi (आम बोलचाल की आसान हिंदी, Devanagari script). Preserve familiar English technical terms phonetically in Devanagari where natural for TTS (e.g., मोटिवेशन, रूटीन, इमोशनल कंट्रोल).
+- For "thumbnailCandidates[].overlayText": use 0 to 5 words depending on the visual concept (concise, grammatically complete Hindi or natural mixed Hindi-English, or empty "" when calm/visual-only fits better).
 - NEVER use heavy Sanskritized bookish words ("संज्ञानात्मक पूर्वाग्रह", "पूर्वाग्रह", "जागरूकता", "निष्कर्ष", "हानि"); use everyday words ("दिमाग का भ्रम", "पुरानी सोच", "समझ", "नुकसान").
 - Keep thumbnailConcept and thumbnailCandidates[].concept in concise ENGLISH visual scene descriptions (subjects, objects, facial emotion, lighting) so image generation models render accurate scenes.
 ` : '';
@@ -957,7 +1027,7 @@ IDEATION RULES:
 - Do not fabricate search volume, trends, competitor findings, RPM, facts, or sources. When live research is unavailable, use tier estimates and set evidenceSource to the channel inputs used.
 - Use first-party performance only at its stated confidence level. Prefer repeatable viewer needs and packaging patterns, not copies of past titles. Never treat insufficient or directional evidence as a proven causal winner.
 - Assign explicit packaging experiment labels so outcomes can be compared later: titleAngle, hookVariant, thumbnailVariant, and a falsifiable hypothesis. Reuse a small stable vocabulary across the batch instead of inventing a unique label for every idea.
-- Supply 3 genuinely different titleCandidates and 3 thumbnailCandidates. Each title candidate has text and angle. Each thumbnail candidate has concept, variant, and optional overlayText. Do not create trivial punctuation-only variants.
+- Supply 8–12 genuinely different titleCandidates spanning search-driven, curiosity-driven, hybrid, emotional, storytelling, and niche-specific angles (each with text and angle), and 3 thumbnailCandidates (each with concept, variant, and optional 0–5 word overlayText). Do not create trivial punctuation-only variants or unsupported clickbait claims.
 
 Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrativeArc, contentPillar, retentionScore (1-100), format (landscape or shorts), durationSeconds, durationRationale, trafficStrategy (search_first, browse_first, or trending), primaryKeyword, competition (low/medium/high), searchVolumeTier (low/medium/high), trendDirection (rising/stable/declining), rpmTier (low/medium/high/premium), urgency (trending/evergreen/seasonal), compositeScore (4-40), thumbnailConcept, thumbnailCandidates, packagingExperiment {titleAngle, hookVariant, thumbnailVariant, hypothesis}, whyThisIdea, and evidenceSource. Return JSON only.`;
     try { raw = await callIdeaModel(prompt); } catch (error) { console.warn(`Idea model unavailable; using deterministic fallback: ${error.message}`); }
@@ -1062,7 +1132,10 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
       marketEvidence: marketSignalsForIdea({ title, primaryKeyword, contentPillar }, marketResearch),
     };
     const selected = selectOptimalPackaging(baseIdea, {
-      performanceSummary, recentIdeas: history, isMeditation: meditationChannel, excludedTitles: chosenBatchTitles,
+      performanceSummary,
+      recentIdeas: history,
+      isMeditation: meditationChannel,
+      excludedTitles: [...chosenBatchTitles, ...combinedHistory.map((h) => h.title).filter(Boolean)],
     });
     const finalIdea = meditationChannel ? sanitizeMeditationIdea(selected, { channel, isHindi: isHindiChannel }) : selected;
     chosenBatchTitles.push(finalIdea.title);
@@ -1094,7 +1167,7 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
   }
   const ranked = rankGrowthIdeas(normalized);
   if (ranked.length) return ranked.slice(0, bounded);
-  const fallbackTitles = history.map((item) => item.title).filter(Boolean);
+  const fallbackTitles = combinedHistory.map((item) => item.title).filter(Boolean);
   return rankGrowthIdeas(fallback.map((idea) => {
     const scoreBreakdown = calculateOpportunityScore({ idea, titleScore: idea.titleScore, retentionScore: idea.retentionScore, channel });
     const performanceEvidence = calculatePerformanceEvidence(idea, performanceSummary);

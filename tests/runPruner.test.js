@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import test from 'node:test';
 
-import { pruneRuns } from '../src/server/runPruner.js';
+import { pruneDownloads, pruneRuns } from '../src/server/runPruner.js';
 
 test('run pruner skips runs with active lock and prunes expired runs', async () => {
   const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'run-pruner-test-'));
@@ -72,6 +72,19 @@ test('run pruner skips runs with active lock and prunes expired runs', async () 
   const recentExists = await fs.stat(recentRun).then(() => true).catch(() => false);
   assert.equal(activeExists, true);
   assert.equal(recentExists, false);
+
+  // Verify pruneDownloads removes old MP4s while keeping recent ones
+  const downloadsDir = path.join(testRunsDir, 'downloads-test');
+  await fs.mkdir(downloadsDir, { recursive: true });
+  const oldMp4 = path.join(downloadsDir, 'old_vid.mp4');
+  const newMp4 = path.join(downloadsDir, 'new_vid.mp4');
+  await fs.writeFile(oldMp4, Buffer.alloc(1024));
+  await fs.writeFile(newMp4, Buffer.alloc(1024));
+  await fs.utimes(oldMp4, tenDaysAgo, tenDaysAgo);
+  const dlRes = await pruneDownloads({ olderThanDays: 7, downloadsDir });
+  assert.equal(dlRes.pruned, 1);
+  await assert.rejects(fs.access(oldMp4), /ENOENT/);
+  await fs.access(newMp4);
 
   // Cleanup
   await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});

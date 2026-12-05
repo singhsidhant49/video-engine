@@ -638,6 +638,34 @@ export function stitchRepeatedAssetMotion({ clips = [], solvedScenes = {}, motio
   return clips;
 }
 
+function formatSubtitleTimestamp(seconds, separator = ',') {
+  const safe = Math.max(0, Number(seconds) || 0);
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = Math.floor(safe % 60);
+  const ms = Math.round((safe - Math.floor(safe)) * 1000);
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}${separator}${String(ms % 1000).padStart(3, '0')}`;
+}
+
+export function exportSrt(chunks = [], fps = 30) {
+  return (chunks || []).map((c, idx) => {
+    const start = formatSubtitleTimestamp((c.startFrame || 0) / fps, ',');
+    const end = formatSubtitleTimestamp((c.endFrame || 0) / fps, ',');
+    const text = c.text || (c.words || []).map((w) => w.text || w.word).join(' ').trim();
+    return `${idx + 1}\n${start} --> ${end}\n${text}`;
+  }).join('\n\n').trim();
+}
+
+export function exportVtt(chunks = [], fps = 30) {
+  const body = (chunks || []).map((c) => {
+    const start = formatSubtitleTimestamp((c.startFrame || 0) / fps, '.');
+    const end = formatSubtitleTimestamp((c.endFrame || 0) / fps, '.');
+    const text = c.text || (c.words || []).map((w) => w.text || w.word).join(' ').trim();
+    return `${start} --> ${end}\n${text}`;
+  }).join('\n\n').trim();
+  return body ? `WEBVTT\n\n${body}` : 'WEBVTT\n';
+}
+
 export function buildTimeline({ plan, specs, narration, assets, sfx, bgm, videoId, format, fps, audioSrc, coveragePlan = [], editorialVisualPlan = [], visualPolicy: suppliedVisualPolicy = null, productionProfile = null }) {
   const timelineStartedAt = performance.now();
   // Direct compiler callers retain the regression-compatible path; the production
@@ -649,7 +677,8 @@ export function buildTimeline({ plan, specs, narration, assets, sfx, bgm, videoI
   const totalFrames = narration.totalFrames ?? Math.ceil(durationSec * fps);
   const width = format === 'shorts' ? 1080 : 1920;
   const height = format === 'shorts' ? 1920 : 1080;
-  const captionsEnabled = productionProfile?.captions !== 'none';
+  const isBedtimeListening = /meditat|sleep|bedtime|insomnia|नींद|ध्यान/i.test(`${productionProfile?.contentType || ''} ${plan.niche || ''} ${plan.topic || ''}`);
+  const captionsEnabled = productionProfile?.captions !== 'none' && !isBedtimeListening;
   const formatLayout = createFormatLayoutContext({ width, height, format, captionsEnabled });
   const coverageByShot = new Map(coveragePlan.map((item) => [item.shotId, item]));
   const editorialByShot = new Map(editorialVisualPlan.map((item) => [item.shotId, item]));

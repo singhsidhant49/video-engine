@@ -1,4 +1,4 @@
-import { scoreTitle } from './youtubeGrowthService.js';
+import { evaluateTitleCandidates, scoreTitle } from './youtubeGrowthService.js';
 import { conciseThumbnailText } from './creativeQuality.js';
 import { planThumbnailConcepts, sanitizeCuratedThumbnailText, validateThumbnailConcept } from './thumbnailPlanner.js';
 
@@ -56,24 +56,23 @@ export function generateVideoPackage(plan, timeline, options = {}) {
   const metadata = options.metadata || {};
   const seoPackage = options.seoPackage || null;
   const format = options.format || plan.format || metadata.format || 'landscape';
-  const titleCandidates = [...new Set([
-    ...(metadata.source === 'channel-director' && metadata.title ? [metadata.title] : []),
-    plan.title,
-    ...(metadata.titleOptions || []),
-    ...(plan.titleOptions || []),
-  ].map((item) => String(item || '').replace(/\s+/g, ' ').trim()).filter(Boolean))]
-    .map((value) => ({
-      value,
-      score: scoreTitle(value, {
-        primaryKeyword: metadata.primaryKeyword || '',
-        format,
-        thumbnailOverlayText: metadata.thumbnailOverlayText || '',
-      }) - (/\bthe truth about\b/i.test(value) ? 20 : 0) - (/!{2,}|\?{2,}/.test(value) ? 8 : 0),
-    }))
-    .sort((left, right) => right.score - left.score);
+  const rawTitleInputs = [
+    ...(metadata.source === 'channel-director' && metadata.title ? [{ text: metadata.title, angle: metadata.titleAngle || 'channel_selected' }] : []),
+    ...(plan.title ? [{ text: plan.title, angle: 'plan_primary' }] : []),
+    ...(metadata.titleOptions || []).map((t) => ({ text: t, angle: 'metadata_option' })),
+    ...(plan.titleOptions || []).map((t) => ({ text: t, angle: 'plan_option' })),
+  ];
+  const titleEval = evaluateTitleCandidates(rawTitleInputs, {
+    primaryKeyword: metadata.primaryKeyword || '',
+    format,
+    thumbnailOverlayText: metadata.thumbnailOverlayText || '',
+    niche: plan.niche || '',
+    contentType: metadata.contentType || plan.contentType || '',
+  });
+  const titleCandidates = titleEval.evaluated.map((item) => ({ value: item.text, score: item.score, angle: item.angle }));
   let title = (metadata.source === 'channel-director' && metadata.title)
-    ? String(metadata.title).replace(/\s+/g, ' ').trim()
-    : (titleCandidates[0]?.value || plan.title || topic);
+    ? String(metadata.title).replace(/\s+/g, ' ').trim().slice(0, 100)
+    : (titleEval.primary?.text || plan.title || topic).slice(0, 100);
   const style = plan.style || 'cinematic_dark';
 
   const hook = plan.scenes?.[0] || {};
@@ -81,19 +80,6 @@ export function generateVideoPackage(plan, timeline, options = {}) {
   const statistic = plan.scenes?.find((scene) => scene.kind === 'statistic' && scene.data?.value);
   const isHindi = String(plan.language || metadata.language || 'en').toLowerCase().startsWith('hi')
     || /[\u0900-\u097F]/.test(`${title} ${hook.narration || ''}`);
-  if (isHindi && !/[A-Za-z]{2,}/.test(title)) {
-    const englishTopic = String(metadata.primaryKeyword || plan.niche || topic || '')
-      .replace(/[^\x20-\x7E]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .split(' ')
-      .filter((w) => w.length > 2)
-      .slice(0, 4)
-      .join(' ');
-    const bilingualSuffix = englishTopic || (format === 'shorts' ? 'Hindi Shorts' : 'Explained in Hindi');
-    const candidate = `${title} | ${bilingualSuffix}`;
-    if (candidate.length <= 100) title = candidate;
-  }
   const hashtags = buildVideoHashtags({ title, topic, niche: plan.niche || '', primaryKeyword: metadata.primaryKeyword || '' });
   const heroSubject = hook.entity?.name || hook.focus || hook.visual || metadata.thumbnailConcept || topic;
   const meditation = Boolean(plan.style === 'meditation' || /meditat|breath|sleep|ध्यान|नींद/i.test(`${plan.niche || ''} ${topic}`));
@@ -262,32 +248,31 @@ export function generateVideoPackage(plan, timeline, options = {}) {
     openingSummary = String(plan.script).trim().slice(0, 220).replace(/\s+\S*$/, '');
   }
 
-  const finalHashtags = format === 'shorts' && !hashtags.some((tag) => /^#shorts$/i.test(tag))
+  const includeShortsHashtag = options.includeShortsHashtag !== undefined
+    ? Boolean(options.includeShortsHashtag)
+    : metadata.includeShortsHashtag !== false;
+  const finalHashtags = format === 'shorts' && includeShortsHashtag && !hashtags.some((tag) => /^#shorts$/i.test(tag))
     ? ['#Shorts', ...hashtags].slice(0, 5)
     : hashtags;
-  const englishKeywords = [...new Set([
-    metadata.primaryKeyword,
-    plan.niche,
-    ...String(topic || '').replace(/[^\x20-\x7E]+/g, ' ').trim().split(/\s+/).filter((w) => w.length > 3).slice(0, 4),
-  ].map((v) => String(v || '').replace(/[^\x20-\x7E]+/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 5);
-  const bilingualBlock = isHindi
-    ? [
-      '',
-      `📌 In This Video (Hindi + English):`,
-      seoPackage?.bilingualSummary
-        ? seoPackage.bilingualSummary
-        : englishKeywords.length
-          ? `Explore ${englishKeywords.join(', ')} in this clear, story-driven Hindi breakdown.`
-          : `Watch this complete Hindi breakdown with clear real-world examples and practical takeaways.`,
-    ].join('\n')
+  const bilingualBlock = isHindi && seoPackage?.bilingualSummary
+    ? `\n${seoPackage.bilingualSummary}`
     : null;
-  const ctaLine = seoPackage?.ctaLine || (meditation
-    ? (isHindi
-      ? 'हर दिन शांत ध्यान और सुकून के लिए चैनल को सब्सक्राइब करें। | Subscribe for daily guided meditation, calm sleep & mindfulness.'
-      : 'Subscribe for calming daily guided meditations, sleep journeys, and affirmations.')
-    : (isHindi
-      ? '💬 कमेंट में अपनी राय बताएं! वीडियो पसंद आया तो लाइक करें और ऐसे ही दमदार वीडियो के लिए सब्सक्राइब करें।\nLike, Share & Subscribe for more high-impact Hindi explainers!'
-      : '💬 What surprised you most? Drop your thoughts below, hit like if this clicked, and subscribe for weekly deep dives.'));
+  const isSleepListening = meditation || /sleep|bedtime|insomnia|नींद/i.test(`${plan.niche || ''} ${topic}`);
+  const ctaLine = seoPackage?.ctaLine !== undefined
+    ? seoPackage.ctaLine
+    : (isSleepListening
+      ? ''
+      : (isHindi
+        ? '💬 कमेंट में अपनी राय बताएं, और ऐसे ही वीडियो के लिए सब्सक्राइब करें।'
+        : '💬 Share your thoughts below and subscribe for more.'));
+  const contextDisclaimer = seoPackage?.disclaimer
+    || (/finance|invest|money|stock|crypto|tax/i.test(`${plan.niche || ''} ${topic}`)
+      ? 'Disclaimer: Educational content only, not financial or investment advice.'
+      : /health|medical|symptom|diet|nutrition|therapy/i.test(`${plan.niche || ''} ${topic}`)
+        ? 'Disclaimer: Educational information only, not medical advice.'
+        : /book\s*summar/i.test(`${plan.niche || ''}`)
+          ? 'Note: Independent educational commentary & summary.'
+          : '');
 
   // YouTube Key Moments require >= 3 chapters starting at 00:00 and >= 10s apart
   const spacedChapters = [];
@@ -318,15 +303,15 @@ export function generateVideoPackage(plan, timeline, options = {}) {
     ...(evidenceSources.length
       ? ['', '🔍 SOURCES & REFERENCES:', evidenceSources.map((e) => `- ${e.name || e.claim || e.speaker}: ${e.reference || e.source || ''}`).join('\n')]
       : []),
-    '',
-    ctaLine,
-    finalHashtags.join(' '),
-  ].filter((part) => part !== null && part !== undefined && part !== false);
+    ...(contextDisclaimer ? ['', contextDisclaimer] : []),
+    ...(ctaLine ? ['', ctaLine] : []),
+    ...(finalHashtags.length ? [finalHashtags.join(' ')] : []),
+  ].filter((part) => part !== null && part !== undefined && part !== false && part !== '');
 
   const description = descriptionParts.join('\n').trim();
   const sceneEntities = (plan.scenes || []).map((s) => s.entity?.name).filter(Boolean);
   const tags = [...new Set([
-    ...(format === 'shorts' ? ['Shorts'] : []),
+    ...(format === 'shorts' && includeShortsHashtag ? ['Shorts'] : []),
     ...(Array.isArray(seoPackage?.seoTags) ? seoPackage.seoTags : []),
     metadata.primaryKeyword,
     plan.niche,
@@ -334,7 +319,10 @@ export function generateVideoPackage(plan, timeline, options = {}) {
   ].map((tag) => String(tag || '').trim().slice(0, 30)).filter(Boolean))].slice(0, 15);
 
   return {
+    metadataVersion: 2,
     title,
+    titleAlternatives: titleEval.alternatives.map((a) => a.text),
+    titleEvaluation: titleEval,
     format,
     titleOptions: titleCandidates.slice(0, 5).map((item) => item.value),
     titleScores: titleCandidates.slice(0, 5),
@@ -349,7 +337,7 @@ export function generateVideoPackage(plan, timeline, options = {}) {
       trafficStrategy: metadata.trafficStrategy || null,
       primaryKeyword: metadata.primaryKeyword || null,
       thumbnailConcept: metadata.thumbnailConcept || null,
-      hashtags,
+      hashtags: finalHashtags,
     },
   };
 }

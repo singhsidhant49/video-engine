@@ -949,11 +949,11 @@ export async function generateDirectorPlan({
     : '';
   const isHindi = String(productionProfile?.language || 'en').toLowerCase().startsWith('hi');
   const languageDirective = isHindi
-    ? `\n\nLANGUAGE CONTRACT (SIMPLE SPOKEN HINDI — DEVANAGARI FOR SPEECH, BILINGUAL HINDI+ENGLISH FOR YOUTUBE TITLES):\n` +
-      `- Write "title" and "titleOptions" in BILINGUAL HINDI + ENGLISH for maximum YouTube search & CTR: put a punchy everyday Hindi hook first, followed by " | " and a crisp 2-4 word English search phrase (e.g. "दिमाग बार-बार वही गलती क्यों करता है? | Brain Habits Psychology"), keeping the total title <= 90 characters.\n` +
+    ? `\n\nLANGUAGE CONTRACT (CONVERSATIONAL HINDI — DEVANAGARI FOR SPEECH, NATURAL CHANNEL-AWARE TITLES):\n` +
+      `- Write "title" and "titleOptions" in natural conversational Devanagari Hindi or natural mixed Hindi-English tailored to the channel's niche and audience. Do NOT forcibly append English keywords after a pipe ("|"); use bilingual phrasing only when it genuinely improves clarity or relevance, keeping titles within YouTube's 100-character limit.\n` +
       `- Write "hookCandidates", every scene's "narration", "emphasis", "text.kicker", "text.headline", and user-facing data labels in simple everyday conversational Hindi (आम बोलचाल की आसान हिंदी, Devanagari script).\n` +
       `- SIMPLICITY RULE: Avoid heavy Sanskritized/bookish jargon (NEVER use complex textbook words like "स्वचालित प्रतिक्रिया", "सहानुभूति", "संवेदनशीलता", "व्यक्तित्व", "निष्कर्ष", "अभिविन्यास"). Choose simple everyday words anyone understands immediately ("अपने आप होना", "समझ", "आदत", "असर", "नतीजा", "आसान तरीका").\n` +
-      `- PRONUNCIATION SAFETY: Write EVERY spoken word in Devanagari script — even common English loanwords (e.g., लिखें "मोटिवेशन", "रूटीन", "फोकस", "सिस्टम", "इमोशनल इंटेलिजेंस", "स्ट्रेस", "ब्रेन"). NEVER leave English Latin letters (A-Z) inside spoken "narration", avoid hyphens or em-dashes inside Hindi words, use natural commas (,), and complete every sentence cleanly with a finite verb ending in । or ?.\n` +
+      `- PRONUNCIATION SAFETY: Write EVERY spoken word in Devanagari script — preserving familiar English technical terms phonetically (e.g., लिखें "मोटिवेशन", "रूटीन", "फोकस", "सिस्टम", "इमोशनल इंटेलिजेंस", "स्ट्रेस", "ब्रेन"). NEVER leave English Latin letters (A-Z) inside spoken "narration", avoid hyphens or em-dashes inside Hindi words, use natural commas (,), and complete every sentence cleanly with a finite verb ending in । or ?.\n` +
       `- Keep "visual", "imageQueries", "focus", "imagePrompt", and "entity.wikipedia" strictly in clear ENGLISH so stock media search and AI image generation match accurately.`
     : '';
   const channelContext = productionProfile
@@ -981,7 +981,7 @@ export async function generateDirectorPlan({
           (isAiWorkflow
             ? `Every beat will be rendered as an AI-generated image in the "${styleName}" style. Outline concrete visual scenes and character actions. Do not output charts or generic templates.\n`
             : `Every beat must use authentic real-world photography and video clips (kind: "subject" or "atmosphere"). Concrete physical queries are required for all scenes. Do not output charts, diagrams, or templates.\n`) +
-          `Generate three distinct spoken hook candidates before outlining: contradiction, consequence/stakes, and unresolved specific question. Each hook must be 8-28 words, name the concrete subject, open only one honest information gap, and use no unsupported exact claim. Also generate a high-CTR viral YouTube "title" and 3 distinct "titleOptions" modeled after top channels (Veritasium / Johnny Harris / Dhruv Rathee / Ali Abdaal): use curiosity gaps, counter-intuitive stakes, or specific numbers, keep the main hook in the first 45 characters, and avoid boring "truth about" / "overview of" phrasing${isHindi ? ' (for Hindi, include both punchy Hindi AND English search keywords separated by " | ")' : ''}.\n` +
+          `Generate three distinct spoken hook candidates before outlining: contradiction, consequence/stakes, and unresolved specific question. Each hook must be 8-28 words, name the concrete subject, open only one honest information gap, and use no unsupported exact claim. Also generate an accurate, channel-aligned YouTube "title" and 5 distinct "titleOptions" (search-driven, curiosity-driven, hybrid, storytelling, niche-specific) without unsupported clickbait or boring "truth about" / "overview of" phrasing.\n` +
           `Return {"title": string, "titleOptions":[string,string,string], "hookCandidates":[{"narration":string}], "style": string, "brandColor": string|null, "beats": [{"beatIndex": number, "section": string, "contentBeat": string, "purpose": string, "coreIdea": string, "retentionFunction": string, "openQuestion": string|null, "answerToQuestion": string|null, "targetWords": number, "visualType": string, "visualProof": string, "changeReason": string}]}`,
       },
     ]);
@@ -1758,39 +1758,45 @@ export async function generateSeoPackage(plan = {}, { metadata = {}, format = 'l
   const title = str(metadata.title || plan.title || plan.topic || '');
   const topic = str(plan.topic || title);
   const niche = str(plan.niche || metadata.niche || '');
+  const contentType = str(metadata.contentType || plan.contentType || '');
+  const targetAudience = str(metadata.targetAudience || '');
   const primaryKeyword = str(metadata.primaryKeyword || '');
   const language = str(plan.language || metadata.language || 'en').toLowerCase();
   const isHindi = language.startsWith('hi') || /[\u0900-\u097F]/.test(`${title} ${plan.script || ''}`);
   const isShorts = format === 'shorts';
+  const isSleepOrMeditation = /meditat|sleep|calm|bedtime|affirm|ध्यान|नींद/i.test(`${niche} ${contentType} ${topic}`);
   const sceneSummaries = (plan.scenes || [])
     .slice(0, 12)
     .map((s, idx) => `${idx + 1}. ${str(s.narration || '').slice(0, 160)}`)
     .filter(Boolean)
     .join('\n');
 
-  const system = `You are a YouTube SEO & packaging strategist for top-performing channels. Generate high-CTR, search-indexed metadata that feels human, intriguing, and accurate to the video script. Return JSON only.`;
+  const system = `You are a YouTube editorial & metadata strategist. Tailor titles, descriptions, tags, and tone specifically to the channel niche, audience, language, and format. Never fabricate sources, metrics, or unsupported claims. Return JSON only.`;
   const user = [
     `Video Title: "${title}"`,
     `Format: ${isShorts ? 'YouTube Shorts (vertical <60s)' : 'Landscape YouTube Video'}`,
-    `Language: ${isHindi ? 'Hindi (Devanagari + English/Hinglish search audience)' : 'English'}`,
+    `Language: ${isHindi ? 'Hindi (conversational Devanagari + natural English/Hinglish search context where useful)' : 'English'}`,
     niche ? `Niche: ${niche}` : '',
+    contentType ? `Content Type: ${contentType}` : '',
+    targetAudience ? `Target Audience: ${targetAudience}` : '',
     primaryKeyword ? `Primary Target Keyword: "${primaryKeyword}"` : '',
     `Topic: ${topic}`,
-    sceneSummaries ? `Script Beats:\n${sceneSummaries}` : '',
+    sceneSummaries ? `Actual Video Script Beats:\n${sceneSummaries}` : '',
     '',
     'REQUIREMENTS:',
-    `- "seoHook": Write 1-2 compelling sentences (140-210 chars) for the top of the YouTube description (above the "Show more" fold). Naturally weave in the primary keyword and the core curiosity hook WITHOUT copying the spoken narration verbatim and WITHOUT robotic labels like "Topic:".`,
+    `- "seoHook": Write 1-2 compelling, informative, naturally searchable sentences grounded strictly in the actual video content above. Never copy dialogue verbatim, never use robotic labels ("Topic:"), and match the channel tone (${isSleepOrMeditation ? 'calm, gentle, restorative' : 'clear, engaging, trustworthy'}).`,
     isShorts
-      ? `- "keyTakeaways": [] (keep Shorts descriptions ultra-short).`
-      : `- "keyTakeaways": Array of 3 crisp bullet strings (8-14 words each) highlighting what viewers will learn without spoiling the final payoff.`,
+      ? `- "keyTakeaways": [] (keep Shorts descriptions concise and natural).`
+      : `- "keyTakeaways": Array of 0-3 concise takeaways ONLY if genuinely helpful for this format/niche (return [] for pure sleep/meditation or atmospheric storytelling).`,
     isHindi
-      ? `- "bilingualSummary": 1-2 natural English sentences (with Hinglish/English search terms) explaining what this Hindi video covers so English & Hinglish searchers discover it.`
+      ? `- "bilingualSummary": Optional 1-2 natural English/Hinglish sentences ONLY if it helps searchability for this topic; otherwise "".`
       : `- "bilingualSummary": ""`,
-    `- "seoTags": Array of 10-14 high-intent YouTube search tags (<= 30 chars each). Include the primary keyword, specific entities/concepts from the script, "why/how" long-tail queries${isHindi ? ', AND Romanized Hinglish search phrases (e.g. "dimag kaise kaam karta hai") alongside Hindi/English terms' : ''}.`,
-    `- "pinnedComment": 1 short, intriguing question tied to the video to pin in the comments and spark discussion${isHindi ? ' (in natural Hindi + English)' : ''}.`,
-    `- "ctaLine": 1 natural, non-spammy call-to-action matching the channel tone${isHindi ? ' (Hindi + English)' : ''}.`,
+    `- "seoTags": Array of 6-14 accurate, relevant YouTube tags (<= 30 chars each) derived from the actual script, entities, and topic${isHindi ? ' (include natural English and Romanized Hindi search variants only where genuinely useful)' : ''}.`,
+    `- "pinnedComment": Optional short, natural viewer question tied to the video (return "" for bedtime/sleep content).`,
+    `- "ctaLine": Optional niche-appropriate CTA matching the channel tone (or "" if minimal).`,
+    `- "disclaimer": Optional contextual disclaimer if applicable (e.g. educational disclaimer for personal finance/health, commentary note for book summaries; otherwise "").`,
     '',
-    'Return JSON: {"seoHook": string, "keyTakeaways": string[], "bilingualSummary": string, "seoTags": string[], "pinnedComment": string, "ctaLine": string}',
+    'Return JSON: {"seoHook": string, "keyTakeaways": string[], "bilingualSummary": string, "seoTags": string[], "pinnedComment": string, "ctaLine": string, "disclaimer": string}',
   ].filter(Boolean).join('\n');
 
   try {
@@ -1804,12 +1810,13 @@ export async function generateSeoPackage(plan = {}, { metadata = {}, format = 'l
       (Array.isArray(arr) ? arr : []).map((v) => str(v).slice(0, itemMaxChars)).filter(Boolean),
     )].slice(0, maxLen);
     return {
-      seoHook: str(res.seoHook).slice(0, 260),
+      seoHook: (str(res.seoHook) || '').slice(0, 260),
       keyTakeaways: isShorts ? [] : cleanList(res.keyTakeaways, 3, 120),
-      bilingualSummary: isHindi ? str(res.bilingualSummary).slice(0, 260) : '',
+      bilingualSummary: isHindi ? (str(res.bilingualSummary) || '').slice(0, 260) : '',
       seoTags: cleanList(res.seoTags, 15, 30),
-      pinnedComment: str(res.pinnedComment).slice(0, 220),
-      ctaLine: str(res.ctaLine).slice(0, 200),
+      pinnedComment: (str(res.pinnedComment) || '').slice(0, 220),
+      ctaLine: (str(res.ctaLine) || '').slice(0, 200),
+      disclaimer: (str(res.disclaimer) || '').slice(0, 240),
     };
   } catch {
     return null;

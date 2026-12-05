@@ -9,7 +9,8 @@ import sharp from 'sharp';
 import { ChannelPatchSchema, ChannelProfileSchema, publicChannel } from '../src/models/channel.schema.js';
 import { ChannelStore } from '../src/server/channelStore.js';
 import { parseCron, isCronDue, findDueCronSlot, ChannelScheduler } from '../src/server/channelScheduler.js';
-import { brainstormGrowthIdeas, calculateOpportunityScore, calculatePerformanceEvidence, HOOK_FORMULAS, rankGrowthIdeas, scoreTitle, summarizeChannelPerformance } from '../src/services/youtubeGrowthService.js';
+import { evaluateTitleCandidates, brainstormGrowthIdeas, calculateOpportunityScore, calculatePerformanceEvidence, HOOK_FORMULAS, rankGrowthIdeas, scoreTitle, summarizeChannelPerformance } from '../src/services/youtubeGrowthService.js';
+import { exportSrt, exportVtt } from '../src/pipeline/timeline.js';
 import { ChannelDirectorService } from '../src/services/channelDirectorService.js';
 import { YouTubePublisherService } from '../src/services/youtubePublisherService.js';
 import { createChannelApiRouter } from '../src/server/channelApiRouter.js';
@@ -684,7 +685,7 @@ test('YouTube publishIdea preserves Hindi hashtags, tags Shorts, compresses >2MB
 
   assert.equal(out.youtubeVideoId, 'yt_vid_999');
   assert.match(captured.metadata.snippet.description, /#इमोशनलसमझ/);
-  assert.match(captured.metadata.snippet.description, /#Shorts/);
+  assert.ok(captured.metadata.snippet.tags.includes('Shorts'));
   assert.equal(captured.metadata.snippet.defaultAudioLanguage, 'hi');
   assert.equal(captured.thumbContentType, 'image/jpeg');
   assert.ok(captured.thumbBytes <= 1_950_000);
@@ -852,11 +853,11 @@ test('Hindi video packaging creates bilingual Hindi + English title & SEO descri
   });
 
   assert.match(pkg.title, /[\u0900-\u097F]/);
-  assert.match(pkg.title, /[A-Za-z]{2,}/);
+  assert.ok(!pkg.title.includes(' | '), 'Hindi title should stay natural without forced pipe separator');
   assert.match(pkg.description, /[\u0900-\u097F]/);
-  assert.match(pkg.description, /Emotional Intelligence/i);
+  assert.ok(pkg.tags.some((t) => /Emotional Intelligence/i.test(t)));
   assert.match(pkg.description, /#Shorts/);
-  assert.ok(scoreTitle(pkg.title) >= 70);
+  assert.ok(scoreTitle(pkg.title) >= 60);
 });
 
 test('syncAnalytics queries reach with dimensions=video, converts CTR ratio to %, and feeds retention/CTR into video generation prompts', async (t) => {
@@ -1182,7 +1183,8 @@ test('Shorts upload automatically links latest published Long-form video and rep
 
   const pub = await publisher.publishIdea('acct-a', storedChannel.id, 'idea-short-1');
   assert.equal(pub.youtubeVideoId, 'yt_short_888');
-  assert.match(capturedDesc, /youtube\.com\/watch\?v=yt_long_777/);
+  assert.equal(pub.relatedVideo?.youtubeVideoId, 'yt_long_777');
+  assert.doesNotMatch(capturedDesc, /youtube\.com\/watch\?v=yt_long_777/);
   assert.ok(ideas[1].publishedAt);
 
   const rescued = await publisher.repackagePublishedIdea('acct-a', storedChannel.id, 'idea-short-1');
@@ -1510,4 +1512,82 @@ test('schedule overview returns recent channel video production invocations with
   assert.equal(body.invocations[0].channelName, 'Science Channel');
   assert.equal(body.invocations[0].invokedAt, '2026-12-05T10:02:15.000Z');
   assert.equal(body.invocations[0].currentStage, 'tts');
+});
+
+test('representative 10-niche metadata generation produces natural titles, descriptions, tags, thumbnails, and SRT/VTT exports', async () => {
+  const niches = [
+    { id: 'en-psych', name: 'Mind Mechanics', niche: 'psychology and human behavior', language: 'en', contentType: 'psychology', format: 'landscape', topic: 'Why your brain replays awkward memories at night', primaryKeyword: 'intrusive memory loops' },
+    { id: 'hi-psych', name: 'Manas Lab', niche: 'Hindi psychology and habits', language: 'hi', contentType: 'psychology', format: 'landscape', topic: 'रात को पुरानी बातें बार-बार क्यों याद आती हैं', primaryKeyword: 'overthinking psychology hindi', forcedHindiTitle: 'रात को पुरानी बातें बार-बार क्यों याद आती हैं?' },
+    { id: 'hi-horror', name: 'Raat Ki Kahani', niche: 'Hindi horror stories', language: 'hi', contentType: 'horror', format: 'shorts', topic: 'पुणे के पुराने बंगले की आख़िरी रात', primaryKeyword: 'hindi horror story', forcedHindiTitle: 'पुणे के पुराने बंगले की आख़िरी रात' },
+    { id: 'finance', name: 'Compound Path', niche: 'personal finance and investing', language: 'en', contentType: 'finance', format: 'landscape', topic: 'Why index funds beat most active traders over 20 years', primaryKeyword: 'index fund investing' },
+    { id: 'science', name: 'Cosmos Brief', niche: 'science and physics', language: 'en', contentType: 'science', format: 'landscape', topic: 'Why neutron stars spin hundreds of times per second', primaryKeyword: 'neutron star physics' },
+    { id: 'health', name: 'Body Signals', niche: 'evidence-based health', language: 'en', contentType: 'explainer', format: 'landscape', topic: 'What afternoon fatigue reveals about circadian rhythm', primaryKeyword: 'afternoon fatigue circadian' },
+    { id: 'sleep-history', name: 'Quiet Centuries', niche: 'history for sleep and bedtime', language: 'en', contentType: 'meditation', format: 'landscape', topic: 'A quiet walk through ancient Alexandria libraries', primaryKeyword: 'history for sleep alexandria' },
+    { id: 'philosophy', name: 'First Principles', niche: 'philosophy', language: 'en', contentType: 'explainer', format: 'landscape', topic: 'What Plato meant by the shadow on the cave wall', primaryKeyword: 'plato allegory of the cave' },
+    { id: 'stoicism', name: 'Daily Stoa', niche: 'Stoicism and resilience', language: 'en', contentType: 'motivational', format: 'shorts', topic: 'Marcus Aurelius on controlling your morning reaction', primaryKeyword: 'marcus aurelius stoicism' },
+    { id: 'books', name: 'Page Distilled', niche: 'book summaries', language: 'en', contentType: 'explainer', format: 'landscape', topic: 'Core mental models from Thinking Fast and Slow', primaryKeyword: 'thinking fast and slow summary' },
+  ];
+
+  for (const cfg of niches) {
+    const ch = channel({
+      id: cfg.id,
+      name: cfg.name,
+      niche: cfg.niche,
+      language: cfg.language,
+      contentPillars: [cfg.primaryKeyword],
+      productionDefaults: { contentType: cfg.contentType, formats: [cfg.format] },
+    });
+    const [idea] = await brainstormGrowthIdeas(ch, { count: 1, useAi: false, preferredFormat: cfg.format });
+    const chosenTitle = cfg.forcedHindiTitle || idea.title;
+    const pkg = generateVideoPackage({
+      title: chosenTitle,
+      topic: cfg.topic,
+      niche: cfg.niche,
+      language: cfg.language,
+      contentType: cfg.contentType,
+      script: cfg.language === 'hi'
+        ? `${cfg.topic}। यह कहानी हमें सोचने पर मजबूर करती है कि हमारा मन कैसे काम करता है।`
+        : `${cfg.topic}. A focused breakdown exploring the mechanism and real-world evidence.`,
+      scenes: [
+        { id: 's1', narration: 'Opening scene.', section: true },
+        { id: 's2', title: 'Core Mechanism', narration: 'Middle scene.', section: true },
+        { id: 's3', title: 'Final Takeaway', narration: 'Closing scene.', section: true, purpose: 'payoff' },
+      ],
+    }, {
+      fps: 30,
+      clips: [
+        { sceneId: 's1', from: 0 },
+        { sceneId: 's2', from: 450 },
+        { sceneId: 's3', from: 1050 },
+      ],
+    }, {
+      format: cfg.format,
+      metadata: {
+        source: 'channel-director',
+        title: chosenTitle,
+        primaryKeyword: cfg.primaryKeyword,
+        contentType: cfg.contentType,
+        thumbnailOverlayText: cfg.contentType === 'meditation' ? '' : undefined,
+        thumbnailTextMode: cfg.contentType === 'meditation' ? 'none' : 'overlay',
+      },
+    });
+
+    assert.ok(pkg.title.length <= 100, `${cfg.id} title must obey 100-char YouTube limit`);
+    assert.ok(pkg.description.length > 20, `${cfg.id} description must be populated`);
+    assert.doesNotMatch(pkg.description, /🔎 Topic:/, `${cfg.id} must not leak robotic Topic label`);
+    if (cfg.forcedHindiTitle) {
+      assert.ok(!pkg.title.includes(' | '), `${cfg.id} should not force English pipe suffix`);
+    }
+    if (cfg.id === 'finance' || cfg.id === 'health') {
+      assert.match(pkg.description, /Disclaimer:/i);
+    }
+    if (cfg.id === 'sleep-history') {
+      assert.equal(pkg.thumbnails[0].overlayText, '');
+    }
+  }
+
+  const srt = exportSrt([{ startFrame: 0, endFrame: 45, text: 'Hello world' }], 30);
+  const vtt = exportVtt([{ startFrame: 0, endFrame: 45, text: 'Hello world' }], 30);
+  assert.match(srt, /00:00:00,000 --> 00:00:01,500/);
+  assert.match(vtt, /^WEBVTT[\s\S]*00:00:00\.000 --> 00:00:01\.500/);
 });

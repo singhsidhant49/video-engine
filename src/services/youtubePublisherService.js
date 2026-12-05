@@ -284,36 +284,33 @@ export class YouTubePublisherService {
       const isHindi = String(channel.language || 'en').toLowerCase().startsWith('hi')
         || /[\u0900-\u097F]/.test(`${idea.title || ''} ${idea.spokenHook || ''}`);
       let uploadTitle = String(videoPackage?.title || idea.title || '').trim();
-      if (isHindi && !/[A-Za-z]{2,}/.test(uploadTitle)) {
-        const englishSuffix = String(idea.primaryKeyword || idea.contentPillar || channel.niche || '')
-          .replace(/[^\x20-\x7E]+/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .split(' ')
-          .filter((w) => w.length > 2)
-          .slice(0, 4)
-          .join(' ') || (isShorts ? 'Hindi Shorts' : 'Explained in Hindi');
-        const candidateTitle = `${uploadTitle} | ${englishSuffix}`;
-        if (candidateTitle.length <= 100) uploadTitle = candidateTitle;
-      }
       const fallbackTags = [
         pillarTag ? `#${pillarTag}` : '',
         nicheTag ? `#${nicheTag}` : '',
-        isShorts ? '#Shorts' : '#YouTube',
       ].filter(Boolean).join(' ');
-      let descriptionText = String(videoPackage?.description || `${idea.spokenHook}\n\n${idea.narrativeArc}${isHindi ? `\n\n📌 In This Video (Hindi + English):\n${channel.niche} — ${idea.contentPillar || idea.primaryKeyword || 'Explained in Hindi'}` : ''}\n\nABOUT THIS CHANNEL:\n${channel.name} creates ${channel.niche} videos for ${channel.targetAudience}.\n\n${fallbackTags}`);
+      let descriptionText = String(videoPackage?.description || `${idea.spokenHook}\n\n${idea.narrativeArc}\n\n${fallbackTags}`.trim());
+      let relatedVideo = null;
       if (isShorts && typeof this.store.listIdeas === 'function') {
         const channelIdeas = await this.store.listIdeas(ownerId, channelId).catch(() => []);
-        const latestLongForm = [...channelIdeas]
+        const shortTokens = new Set(String(`${idea.title || ''} ${idea.primaryKeyword || ''} ${idea.contentPillar || ''}`).toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) || []);
+        const scoredLongForm = channelIdeas
           .filter((item) => item.id !== idea.id && item.format === 'landscape' && item.status === 'published' && item.youtubeVideoId)
-          .sort((a, b) => String(b.publishedAt || b.updatedAt || '').localeCompare(String(a.publishedAt || a.updatedAt || '')))[0];
-        if (latestLongForm && !descriptionText.includes(latestLongForm.youtubeVideoId)) {
-          const watchLabel = isHindi ? '🎬 पूरा वीडियो देखें (Full Video):' : '🎬 Watch Full Deep Dive:';
-          descriptionText = `${descriptionText}\n\n${watchLabel} ${latestLongForm.title}\nhttps://www.youtube.com/watch?v=${latestLongForm.youtubeVideoId}`;
+          .map((item) => {
+            const tokens = new Set(String(`${item.title || ''} ${item.primaryKeyword || ''} ${item.contentPillar || ''}`).toLowerCase().match(/[\p{L}\p{M}\p{N}]{3,}/gu) || []);
+            const overlap = [...shortTokens].filter((t) => tokens.has(t)).length;
+            const pillarMatch = item.contentPillar && idea.contentPillar && item.contentPillar === idea.contentPillar ? 3 : 0;
+            return { item, relevance: overlap + pillarMatch };
+          })
+          .sort((a, b) => (b.relevance - a.relevance) || String(b.item.publishedAt || b.item.updatedAt || '').localeCompare(String(a.item.publishedAt || a.item.updatedAt || '')));
+        const bestLongForm = scoredLongForm[0]?.item || null;
+        if (bestLongForm) {
+          relatedVideo = {
+            youtubeVideoId: bestLongForm.youtubeVideoId,
+            title: bestLongForm.title,
+            url: `https://www.youtube.com/watch?v=${bestLongForm.youtubeVideoId}`,
+            manualFallbackNote: 'YouTube Data API v3 videos.insert does not expose Shorts Related Video linking; select this video in YouTube Studio -> Shorts Related Video.',
+          };
         }
-      }
-      if (isShorts && !/#shorts\b/i.test(descriptionText)) {
-        descriptionText = `${descriptionText}\n\n#Shorts`;
       }
       const rawTags = [...new Set([
         ...(isShorts ? ['Shorts'] : []),
@@ -392,11 +389,12 @@ export class YouTubePublisherService {
         youtubeVideoId: uploaded.id,
         publishedAt: nowIso,
         ...(videoPackage?.pinnedComment ? { pinnedComment: videoPackage.pinnedComment } : {}),
+        ...(relatedVideo ? { relatedVideo } : {}),
         error: thumbnailWarning,
         updatedAt: nowIso,
       };
       await this.store.putIdea(ownerId, updated);
-      return { youtubeVideoId: uploaded.id, url: `https://www.youtube.com/watch?v=${uploaded.id}`, scheduled: Boolean(future), reused: false, ...(thumbnailWarning ? { thumbnailWarning } : {}) };
+      return { youtubeVideoId: uploaded.id, url: `https://www.youtube.com/watch?v=${uploaded.id}`, scheduled: Boolean(future), reused: false, ...(relatedVideo ? { relatedVideo } : {}), ...(thumbnailWarning ? { thumbnailWarning } : {}) };
     } catch (error) {
       await this.store.putIdea(ownerId, { ...publishing, status: 'publish_failed', error: String(error.message || error).slice(0, 2_000), updatedAt: new Date().toISOString() }).catch(() => {});
       throw error;

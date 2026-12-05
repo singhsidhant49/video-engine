@@ -201,3 +201,36 @@ export async function pruneRuns({
   results.freedMb = Number((results.bytesFreed / (1024 * 1024)).toFixed(2));
   return results;
 }
+
+/**
+ * Prunes old exported .mp4 files from renders/downloads/ older than olderThanDays.
+ */
+export async function pruneDownloads({
+  olderThanDays = 7,
+  downloadsDir = path.join(config.rendersDir, 'downloads'),
+  dryRun = false,
+} = {}) {
+  const results = { scanned: 0, pruned: 0, bytesFreed: 0, freedMb: 0, dryRun };
+  const maxAgeMs = Math.max(0, Number(olderThanDays) || 7) * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  let entries = [];
+  try {
+    entries = await fs.readdir(downloadsDir, { withFileTypes: true });
+  } catch {
+    return results;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.mp4')) continue;
+    results.scanned += 1;
+    const full = path.join(downloadsDir, entry.name);
+    const st = await fs.stat(full).catch(() => null);
+    if (!st || (now - st.mtimeMs) < maxAgeMs) continue;
+    if (!dryRun) {
+      await fs.rm(full, { force: true }).catch(() => {});
+    }
+    results.pruned += 1;
+    results.bytesFreed += st.size;
+  }
+  results.freedMb = Number((results.bytesFreed / (1024 * 1024)).toFixed(2));
+  return results;
+}

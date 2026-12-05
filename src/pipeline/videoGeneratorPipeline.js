@@ -24,7 +24,7 @@ import { evaluateContinuity, buildPacingDiagnostics } from './continuityDirector
 import { reviewVisualPlan, applySceneRepairs, reviewRenderedFrames } from '../services/visualCriticService.js';
 import { generateVideoPackage, enhanceVideoPackageWithThumbnails } from '../services/thumbnailGenerator.js';
 import { generateThumbnailHeroImage } from '../services/thumbnailImageService.js';
-import { buildTimeline, rngFrom, sceneWordRanges } from './timeline.js';
+import { buildTimeline, exportSrt, exportVtt, rngFrom, sceneWordRanges } from './timeline.js';
 import { synthesizeWithSay } from '../services/devTts.js';
 import { formatCredits } from '../shared/licensing.js';
 import { ffmpeg, probeDuration } from '../services/ffmpeg.js';
@@ -1204,6 +1204,10 @@ export async function createFacelessVideo({
       await save('edit-continuity-diagnostics.json', editContinuityDiagnostics);
 
       await save('timeline.json', timeline, { schema: TimelineSchema });
+      if (timeline.captions?.chunks?.length) {
+        await fs.writeFile(path.join(runDir, 'captions.srt'), exportSrt(timeline.captions.chunks, fps));
+        await fs.writeFile(path.join(runDir, 'captions.vtt'), exportVtt(timeline.captions.chunks, fps));
+      }
       realizationDiagnostics = buildVisualRealizationDiagnostics(timeline);
       await save('visual-realization-diagnostics.json', realizationDiagnostics);
       await save('visual-design-diagnostics.json', realizationDiagnostics);

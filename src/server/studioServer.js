@@ -18,7 +18,7 @@ import { AdminAuthService, AdminUserStore } from './adminAuthService.js';
 import { createAdminAuthRouter } from './adminAuthRouter.js';
 import { buildOwnerAlerts } from './alertsService.js';
 import { StudioSettingsStore, THUMBNAIL_PROVIDER_CATALOG } from './studioSettingsStore.js';
-import { pruneRuns } from './runPruner.js';
+import { pruneDownloads, pruneRuns } from './runPruner.js';
 
 const { Pool } = pg;
 const app = express();
@@ -260,12 +260,16 @@ const server = app.listen(PORT, () => {
   console.log(`======================================================\n`);
 });
 channelScheduler.start();
-const runPruneRetentionDays = Number(process.env.RUN_RETENTION_DAYS || 7);
-const runPruneTimer = setInterval(() => {
-  void pruneRuns({ olderThanDays: runPruneRetentionDays, keepOutputs: true }).catch(() => {});
-}, 12 * 60 * 60_000);
+const runPruneRetentionDays = Number(process.env.RUNS_RETENTION_DAYS ?? 1);
+const downloadsRetentionDays = Number(process.env.DOWNLOADS_RETENTION_DAYS ?? 7);
+const dailyPruneIntervalMs = Math.max(1, Number(process.env.RUNS_CLEANUP_INTERVAL_HOURS ?? 24)) * 60 * 60_000;
+const runDailyPrune = () => Promise.all([
+  pruneRuns({ olderThanDays: runPruneRetentionDays, keepOutputs: true }),
+  pruneDownloads({ olderThanDays: downloadsRetentionDays }),
+]).catch(() => {});
+const runPruneTimer = setInterval(() => { void runDailyPrune(); }, dailyPruneIntervalMs);
 runPruneTimer.unref?.();
-setTimeout(() => { void pruneRuns({ olderThanDays: runPruneRetentionDays, keepOutputs: true }).catch(() => {}); }, 60_000).unref?.();
+setTimeout(() => { void runDailyPrune(); }, 60_000).unref?.();
 server.on('error', (error) => {
   console.error(`Video API failed to listen on port ${PORT}:`, error);
   process.exitCode = 1;
