@@ -868,7 +868,7 @@ export function selectOptimalPackaging(idea = {}, { performanceSummary = null, r
   return isMeditation ? sanitizeMeditationIdea(updated, { isHindi }) : updated;
 }
 
-export async function brainstormGrowthIdeas(channel, { count = 5, history = [], crossChannelHistory = [], performance = [], useAi = true } = {}) {
+export async function brainstormGrowthIdeas(channel, { count = 5, history = [], crossChannelHistory = [], performance = [], useAi = true, preferredFormat = null } = {}) {
   const bounded = Math.max(1, Math.min(20, Number(count) || 5));
   const meditationChannel = isMeditationChannel(channel);
   const isHindiChannel = normalizeLanguageCode(channel.language) === 'hi';
@@ -878,9 +878,11 @@ export async function brainstormGrowthIdeas(channel, { count = 5, history = [], 
   let raw = null;
   if (useAi) {
     const formulas = (meditationChannel ? MEDITATION_HOOK_FORMULAS : GENERAL_HOOK_FORMULAS).map((item) => item.id).join(', ');
-    const supportedFormats = channel.productionDefaults?.formats?.length
-      ? channel.productionDefaults.formats
-      : [channel.productionDefaults?.aspectRatio === '9:16' ? 'shorts' : 'landscape'];
+    const supportedFormats = preferredFormat && ['shorts', 'landscape'].includes(preferredFormat)
+      ? [preferredFormat]
+      : channel.productionDefaults?.formats?.length
+        ? channel.productionDefaults.formats
+        : [channel.productionDefaults?.aspectRatio === '9:16' ? 'shorts' : 'landscape'];
     const ranges = channel.productionDefaults?.durationRanges || { shorts: { min: 20, max: 60 }, landscape: { min: 120, max: 600 } };
     const meditationRules = meditationChannel ? `
 MEDITATION & SANCTUARY CHANNEL RULES:
@@ -943,9 +945,11 @@ Each item must contain: title, titleCandidates, hookFormula, spokenHook, narrati
   const allowed = new Set((meditationChannel ? MEDITATION_HOOK_FORMULAS : GENERAL_HOOK_FORMULAS).map((item) => item.id));
   const prior = new Set(combinedHistory.map((idea) => String(idea.title || '').trim().toLowerCase()).filter(Boolean));
   const pickEnum = (value, choices, fallbackValue) => choices.includes(value) ? value : fallbackValue;
-  const supportedFormats = channel.productionDefaults?.formats?.length
-    ? channel.productionDefaults.formats
-    : [channel.productionDefaults?.aspectRatio === '9:16' ? 'shorts' : 'landscape'];
+  const supportedFormats = preferredFormat && ['shorts', 'landscape'].includes(preferredFormat)
+    ? [preferredFormat]
+    : channel.productionDefaults?.formats?.length
+      ? channel.productionDefaults.formats
+      : [channel.productionDefaults?.aspectRatio === '9:16' ? 'shorts' : 'landscape'];
   const ranges = channel.productionDefaults?.durationRanges || { shorts: { min: 20, max: 60 }, landscape: { min: 120, max: 600 } };
   const allowedTrafficStrategies = marketResearch.length ? ['search_first', 'browse_first', 'trending'] : ['search_first', 'browse_first'];
   const recentExperiments = history.slice(0, 10);

@@ -212,6 +212,7 @@ export async function searchImageBank(queryText, { minMatches = 2, limit = 4, me
 
   // 1. Search curated Media Bank catalog first (high priority, pre-tagged)
   const curatedResults = await searchMediaBank(queryText, { limit, mediaType }).catch(() => []);
+  if (mediaType === 'video') return curatedResults;
 
   // 2. Search cached Image Bank
   const cacheResults = [];

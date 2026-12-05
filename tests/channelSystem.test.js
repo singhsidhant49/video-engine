@@ -1112,3 +1112,74 @@ test('scheduler rotates channels alternately and spaces productions & YouTube pu
   assert.equal(scheduler.getStatus().lastProducedChannelId, 'rot-b');
   assert.equal(scheduler.getStatus().lastPublishedChannelId, 'rot-b');
 });
+
+test('Shorts upload automatically links latest published Long-form video and repackagePublishedIdea updates YouTube title', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'yt-funnel-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const videoPath = path.join(root, 'short.mp4');
+  const thumbPath = path.join(root, 'thumb.png');
+  await fs.writeFile(videoPath, 'mp4');
+  await sharp({ create: { width: 720, height: 1280, channels: 3, background: '#111' } }).png().toFile(thumbPath);
+
+  const env = {
+    YOUTUBE_CLIENT_ID: 'cid', YOUTUBE_CLIENT_SECRET: 'csec',
+    YOUTUBE_REDIRECT_URI: 'https://studio.test/cb',
+    YOUTUBE_OAUTH_STATE_SECRET: 's'.repeat(40), YOUTUBE_TOKEN_ENCRYPTION_KEY: 'e'.repeat(40),
+  };
+  let storedChannel = channel({ id: 'funnel-ch', language: 'hi', niche: 'Horror' });
+  const ideas = [
+    { id: 'idea-long-1', channelId: storedChannel.id, title: 'हवेली का असली सच | Full Story', format: 'landscape', status: 'published', youtubeVideoId: 'yt_long_777', publishedAt: '2026-12-03T18:00:00.000Z', updatedAt: '2026-12-03T18:00:00.000Z' },
+    {
+      id: 'idea-short-1', channelId: storedChannel.id, title: 'रात 2 बजे दरवाज़ा खुला | Horror Short',
+      titleCandidates: [
+        { text: 'रात 2 बजे दरवाज़ा खुला | Horror Short', angle: 'hook', score: 85, selected: true },
+        { text: 'उस कमरे में क्या था? | Hindi Horror', angle: 'curiosity_gap', score: 88, selected: false },
+      ],
+      format: 'shorts', hookFormula: 'in_medias_res', spokenHook: 'रात दो बजे आवाज आई।', narrativeArc: 'Short terror',
+      contentPillar: 'Horror', primaryKeyword: 'hindi horror', status: 'ready', videoId: 'vid_s1', youtubeVideoId: null,
+      publishAt: null, error: null, createdAt: '2026-12-04T10:00:00.000Z', updatedAt: '2026-12-04T10:00:00.000Z',
+    },
+  ];
+  const store = {
+    getChannel: async () => storedChannel,
+    putChannel: async (_o, ch) => { storedChannel = ch; },
+    listIdeas: async () => ideas,
+    getIdea: async (_o, id) => ideas.find((i) => i.id === id),
+    putIdea: async (_o, idea) => {
+      const idx = ideas.findIndex((i) => i.id === idea.id);
+      if (idx >= 0) ideas[idx] = idea;
+      return idea;
+    },
+  };
+  let capturedDesc = '';
+  let rescuedTitle = '';
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    if (u.startsWith('https://oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 'tok', refresh_token: 'ref', expires_in: 3600 }), { status: 200 });
+    if (u.includes('/youtube/v3/channels')) return new Response(JSON.stringify({ items: [{ id: 'UC_FUN', snippet: { title: 'Funnel' } }] }), { status: 200 });
+    if (u.includes('uploadType=resumable')) {
+      capturedDesc = JSON.parse(init.body).snippet.description;
+      return new Response('', { status: 200, headers: { location: 'https://upload.example.com/put' } });
+    }
+    if (u.startsWith('https://upload.example.com/put')) return new Response(JSON.stringify({ id: 'yt_short_888' }), { status: 200 });
+    if (u.includes('/thumbnails/set')) return new Response('{}', { status: 200 });
+    if (u.includes('/youtube/v3/videos?part=snippet&id=')) return new Response(JSON.stringify({ items: [{ id: 'yt_short_888', snippet: { title: 'Old', categoryId: '27' } }] }), { status: 200 });
+    if (u.includes('/youtube/v3/videos?part=snippet') && init.method === 'PUT') {
+      rescuedTitle = JSON.parse(init.body).snippet.title;
+      return new Response(JSON.stringify({ id: 'yt_short_888' }), { status: 200 });
+    }
+    throw new Error(`Unexpected ${u}`);
+  };
+  const publisher = new YouTubePublisherService({ store, videoService: { download: async () => videoPath, thumbnail: async () => thumbPath }, env, fetchImpl });
+  const auth = new URL(await publisher.authorizationUrl('acct-a', storedChannel.id));
+  await publisher.handleCallback({ code: 'c1', state: auth.searchParams.get('state') });
+
+  const pub = await publisher.publishIdea('acct-a', storedChannel.id, 'idea-short-1');
+  assert.equal(pub.youtubeVideoId, 'yt_short_888');
+  assert.match(capturedDesc, /youtube\.com\/watch\?v=yt_long_777/);
+  assert.ok(ideas[1].publishedAt);
+
+  const rescued = await publisher.repackagePublishedIdea('acct-a', storedChannel.id, 'idea-short-1');
+  assert.equal(rescued.updated, true);
+  assert.equal(rescuedTitle, 'उस कमरे में क्या था? | Hindi Horror');
+});

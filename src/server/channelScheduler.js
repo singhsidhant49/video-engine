@@ -187,7 +187,7 @@ export class ChannelScheduler {
       for (const { ownerId, channel } of allEntries) {
         if (this.publisher && this.publishingEnabled && channel.youtube?.connected) {
           const ideas = await this.store.listIdeas(ownerId, channel.id).catch(() => []);
-          const count = ideas.filter((i) => i.status === 'published' && String(i.updatedAt || '').slice(0, 10) === todayKey).length;
+          const count = ideas.filter((i) => i.status === 'published' && String(i.publishedAt || i.updatedAt || '').slice(0, 10) === todayKey).length;
           ownerUploadsToday.set(ownerId, (ownerUploadsToday.get(ownerId) || 0) + count);
         }
       }
@@ -248,7 +248,7 @@ export class ChannelScheduler {
           }
           let freshIdeas = [];
           if (!ideas.length) {
-            freshIdeas = rankGrowthIdeas(await this.director.brainstorm(ownerId, channel.id, { count: 3, autoApprove: true }));
+            freshIdeas = prioritizeByDayFormat(rankGrowthIdeas(await this.director.brainstorm(ownerId, channel.id, { count: 3, autoApprove: true, preferredFormat: dayFormat })));
             ideas = freshIdeas;
           }
           if (!ideas[0]) throw new Error('No eligible idea was available for this schedule');

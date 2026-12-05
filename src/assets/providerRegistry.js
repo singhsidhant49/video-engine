@@ -41,8 +41,11 @@ const stillRequest = (request) => mediaRequest(request) && (request.preferredSou
 
 export const localAssetProvider = createProvider({
   id: 'local-bank',
-  supports: stillRequest,
-  search: async (request) => searchQueries(request, (query) => searchImageBank(query, { limit: 2 }), 'local-bank'),
+  supports: mediaRequest,
+  search: async (request) => {
+    const mediaType = request.preferredSource === 'video' && request.allowImageFallback !== true ? 'video' : 'all';
+    return searchQueries(request, (query) => searchImageBank(query, { limit: 2, mediaType }), 'local-bank');
+  },
 });
 
 export const wikipediaProvider = createProvider({

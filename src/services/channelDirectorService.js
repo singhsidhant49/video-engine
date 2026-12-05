@@ -8,7 +8,7 @@ const now = () => new Date().toISOString();
 export class ChannelDirectorService {
   constructor({ store, videoService }) { this.store = store; this.videoService = videoService; }
 
-  async brainstorm(ownerId, channelId, { count = 5, useAi = true, autoApprove = false } = {}) {
+  async brainstorm(ownerId, channelId, { count = 5, useAi = true, autoApprove = false, preferredFormat = null } = {}) {
     const channel = await this.store.getChannel(ownerId, channelId);
     if (!channel) throw Object.assign(new Error('Channel not found'), { status: 404, code: 'CHANNEL_NOT_FOUND' });
     const [history, performance, siblingChannels] = await Promise.all([
@@ -21,7 +21,7 @@ export class ChannelDirectorService {
         .filter((sibling) => sibling?.id && sibling.id !== channelId)
         .map((sibling) => this.store.listIdeas(ownerId, sibling.id).catch(() => [])),
     )).flat();
-    const generated = await brainstormGrowthIdeas(channel, { count, history, crossChannelHistory, performance, useAi });
+    const generated = await brainstormGrowthIdeas(channel, { count, history, crossChannelHistory, performance, useAi, preferredFormat });
     const ideas = [];
     for (const item of generated) {
       const timestamp = now();

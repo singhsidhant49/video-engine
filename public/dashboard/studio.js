@@ -1006,6 +1006,7 @@ renderScheduleOverview();
 
 async function refreshAll() {
   if (!state.authenticated) return;
+  state.lastRefreshAllAt = Date.now();
   await checkHealth();
   await Promise.all([
     singleRequest('videos', loadVideos),
@@ -1715,6 +1716,9 @@ function openIdeaEditDialog(channelId, ideaId) {
       $('ideaEditPublishBtn').hidden = !canPublish;
       $('ideaEditPublishBtn').textContent = idea.status === 'published' ? 'Repost with Selected Schedule' : 'Publish with Selected Schedule';
     }
+    if ($('ideaEditRescueBtn')) {
+      $('ideaEditRescueBtn').hidden = !(state.publishingEnabled && state.editingIdea.youtubeConnected && idea.status === 'published' && idea.youtubeVideoId);
+    }
     if ($('ideaEditProduceBtn')) $('ideaEditProduceBtn').hidden = !canProduce;
   }
   $('ideaEditError').textContent = '';
@@ -2110,6 +2114,22 @@ $('ideaEditPostNowBtn')?.addEventListener('click', () => {
   if (state.editingIdea) void postCalendarItemNow(state.editingIdea.channelId, state.editingIdea.ideaId);
 });
 $('ideaEditPublishBtn')?.addEventListener('click', () => void publishOrRepostFromDialog());
+$('ideaEditRescueBtn')?.addEventListener('click', () => {
+  if (!state.editingIdea) return;
+  const { channelId, ideaId } = state.editingIdea;
+  void api(`/v1/channels/${channelId}/ideas/${ideaId}/rescue`, { method: 'POST', body: '{}' })
+    .then((res) => {
+      $('ideaEditDialog').close();
+      toast(`YouTube title updated to "${res.title}"`);
+      return Promise.all([loadCalendar(), loadIdeas()]);
+    })
+    .catch((err) => { $('ideaEditError').textContent = err.message; });
+});
+$('monetizedLongPresetBtn')?.addEventListener('click', () => {
+  if ($('landscapeMin')) $('landscapeMin').value = '480';
+  if ($('landscapeMax')) $('landscapeMax').value = '720';
+  toast('Set Landscape to 8–12 min (mid-roll ad eligible)');
+});
 $('ideaEditProduceBtn')?.addEventListener('click', () => {
   if (!state.editingIdea) return;
   const { channelId, ideaId } = state.editingIdea;
@@ -2228,7 +2248,11 @@ $('thumbnailProvider')?.addEventListener('change', () => syncThumbnailModelOptio
 $('thumbnailFallbackToFlux')?.addEventListener('change', () => syncThumbnailModelOptions($('thumbnailModel')?.value));
 $('closeReview').addEventListener('click', () => $('reviewDialog').close());
 $('reviewDialog').addEventListener('close', () => { $('reviewVideo').pause(); $('reviewVideo').removeAttribute('src'); $('reviewVideo').load(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && state.authenticated) void refreshAll(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.authenticated && (Date.now() - (state.lastRefreshAllAt || 0)) > 15_000) {
+    void refreshAll();
+  }
+});
 $('performanceViewed').max = '1000';
 
 setPage();

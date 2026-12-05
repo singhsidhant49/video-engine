@@ -245,6 +245,7 @@ export const ChannelVideoIdeaSchema = z.object({
   videoId: z.string().max(120).nullable().default(null),
   youtubeVideoId: z.string().max(120).nullable().default(null),
   publishAt: z.string().datetime().nullable().default(null),
+  publishedAt: z.string().datetime().nullable().default(null),
   error: z.string().max(2_000).nullable().default(null),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),

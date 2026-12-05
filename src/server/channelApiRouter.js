@@ -34,7 +34,7 @@ export function createChannelApiRouter({ store, director, videoService = null, p
       let todayUploads = 0;
       const rows = channels.map((ch, idx) => {
         const ideas = ideasLists[idx] || [];
-        todayUploads += ideas.filter((i) => i.status === 'published' && String(i.updatedAt || '').slice(0, 10) === todayKey).length;
+        todayUploads += ideas.filter((i) => i.status === 'published' && String(i.publishedAt || i.updatedAt || '').slice(0, 10) === todayKey).length;
         const tz = ch.automation?.timezone || 'UTC';
         let nextProductionAt = null;
         let nextReleaseAt = null;
@@ -136,7 +136,7 @@ export function createChannelApiRouter({ store, director, videoService = null, p
       const ideasLists = await Promise.all(channels.map((c) => store.listIdeas(req.ownerId, c.id).catch(() => [])));
       let todayUploads = 0;
       for (const list of ideasLists) {
-        todayUploads += list.filter((i) => i.status === 'published' && String(i.updatedAt || '').slice(0, 10) === todayKey).length;
+        todayUploads += list.filter((i) => i.status === 'published' && String(i.publishedAt || i.updatedAt || '').slice(0, 10) === todayKey).length;
       }
       res.json(summarizePortfolioStrategy(channels, {
         maxDailyUploads: getMaxDailyYouTubeUploads(),
@@ -417,6 +417,14 @@ export function createChannelApiRouter({ store, director, videoService = null, p
             repost: Boolean(req.body?.repost),
             publishAt: req.body?.publishAt,
             privacyStatus: req.body?.privacyStatus,
+          }));
+        } catch (error) { next(error); }
+      });
+      router.post('/channels/:channelId/ideas/:ideaId/rescue', async (req, res, next) => {
+        try {
+          res.json(await publisher.repackagePublishedIdea(req.ownerId, req.params.channelId, req.params.ideaId, {
+            title: req.body?.title,
+            description: req.body?.description,
           }));
         } catch (error) { next(error); }
       });

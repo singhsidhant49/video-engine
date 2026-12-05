@@ -302,6 +302,16 @@ export class YouTubePublisherService {
         isShorts ? '#Shorts' : '#YouTube',
       ].filter(Boolean).join(' ');
       let descriptionText = String(videoPackage?.description || `${idea.spokenHook}\n\n${idea.narrativeArc}${isHindi ? `\n\n📌 In This Video (Hindi + English):\n${channel.niche} — ${idea.contentPillar || idea.primaryKeyword || 'Explained in Hindi'}` : ''}\n\nABOUT THIS CHANNEL:\n${channel.name} creates ${channel.niche} videos for ${channel.targetAudience}.\n\n${fallbackTags}`);
+      if (isShorts && typeof this.store.listIdeas === 'function') {
+        const channelIdeas = await this.store.listIdeas(ownerId, channelId).catch(() => []);
+        const latestLongForm = [...channelIdeas]
+          .filter((item) => item.id !== idea.id && item.format === 'landscape' && item.status === 'published' && item.youtubeVideoId)
+          .sort((a, b) => String(b.publishedAt || b.updatedAt || '').localeCompare(String(a.publishedAt || a.updatedAt || '')))[0];
+        if (latestLongForm && !descriptionText.includes(latestLongForm.youtubeVideoId)) {
+          const watchLabel = isHindi ? '🎬 पूरा वीडियो देखें (Full Video):' : '🎬 Watch Full Deep Dive:';
+          descriptionText = `${descriptionText}\n\n${watchLabel} ${latestLongForm.title}\nhttps://www.youtube.com/watch?v=${latestLongForm.youtubeVideoId}`;
+        }
+      }
       if (isShorts && !/#shorts\b/i.test(descriptionText)) {
         descriptionText = `${descriptionText}\n\n#Shorts`;
       }
@@ -373,12 +383,48 @@ export class YouTubePublisherService {
         thumbnailWarning = `YouTube thumbnail upload skipped: ${error.message}`;
         console.warn(thumbnailWarning);
       }
-      const updated = { ...publishing, status: 'published', youtubeVideoId: uploaded.id, error: thumbnailWarning, updatedAt: new Date().toISOString() };
+      const nowIso = new Date().toISOString();
+      const updated = { ...publishing, status: 'published', youtubeVideoId: uploaded.id, publishedAt: nowIso, error: thumbnailWarning, updatedAt: nowIso };
       await this.store.putIdea(ownerId, updated);
       return { youtubeVideoId: uploaded.id, url: `https://www.youtube.com/watch?v=${uploaded.id}`, scheduled: Boolean(future), reused: false, ...(thumbnailWarning ? { thumbnailWarning } : {}) };
     } catch (error) {
       await this.store.putIdea(ownerId, { ...publishing, status: 'publish_failed', error: String(error.message || error).slice(0, 2_000), updatedAt: new Date().toISOString() }).catch(() => {});
       throw error;
     }
+  }
+
+  async repackagePublishedIdea(ownerId, channelId, ideaId, { title = null, description = null } = {}) {
+    const [channel, idea] = await Promise.all([this.store.getChannel(ownerId, channelId), this.store.getIdea(ownerId, ideaId)]);
+    if (!channel || !idea || idea.channelId !== channelId) throw serviceError(404, 'IDEA_NOT_FOUND', 'Idea not found');
+    if (!idea.youtubeVideoId) throw serviceError(409, 'YOUTUBE_VIDEO_MISSING', 'Video must be published on YouTube before repackaging');
+    const alternateCandidate = (idea.titleCandidates || []).find((c) => c.text && c.text !== idea.title);
+    const nextTitle = String(title || alternateCandidate?.text || idea.title).trim().slice(0, 100);
+    const accessToken = await this.#accessToken(ownerId, channel);
+    const lookupRes = await this.fetch(`${YOUTUBE_API}/videos?part=snippet&id=${encodeURIComponent(idea.youtubeVideoId)}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!lookupRes.ok) throw serviceError(502, 'YOUTUBE_VIDEO_LOOKUP_FAILED', `YouTube video lookup failed (${lookupRes.status})`);
+    const currentSnippet = (await lookupRes.json()).items?.[0]?.snippet;
+    if (!currentSnippet) throw serviceError(404, 'YOUTUBE_VIDEO_NOT_FOUND', 'Published video not found on YouTube');
+    const updatedSnippet = {
+      ...currentSnippet,
+      title: nextTitle,
+      ...(description ? { description: String(description).slice(0, 5_000) } : {}),
+    };
+    const updateRes = await this.fetch(`${YOUTUBE_API}/videos?part=snippet`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json; charset=UTF-8' },
+      body: JSON.stringify({ id: idea.youtubeVideoId, snippet: updatedSnippet }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!updateRes.ok) throw serviceError(502, 'YOUTUBE_UPDATE_FAILED', `YouTube metadata update failed (${updateRes.status})`);
+    const updatedIdea = {
+      ...idea,
+      title: nextTitle,
+      updatedAt: new Date().toISOString(),
+    };
+    await this.store.putIdea(ownerId, updatedIdea);
+    return { youtubeVideoId: idea.youtubeVideoId, title: nextTitle, updated: true };
   }
 }

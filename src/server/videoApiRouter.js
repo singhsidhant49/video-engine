@@ -63,18 +63,23 @@ export function createApiAuth({ apiKeys = [], production = false, sessionAuth = 
   };
 }
 
-export function createApiRateLimit({ windowMs = 60_000, max = 120 } = {}) {
+export function createApiRateLimit({ windowMs = 60_000, max = 120, sessionMax = Math.max(max, 600) } = {}) {
   const buckets = new Map();
   return (req, res, next) => {
+    // Do not rate-limit lightweight thumbnail image fetches rendered inside Calendar/Video grids.
+    if (req.method === 'GET' && /\/videos\/[^/]+\/thumbnail$/i.test(req.path)) {
+      return next();
+    }
+    const effectiveMax = req.authType === 'session' ? sessionMax : max;
     const key = req.ownerId || req.ip || 'anonymous';
     const now = Date.now();
     let bucket = buckets.get(key);
     if (!bucket || now - bucket.startedAt >= windowMs) bucket = { startedAt: now, count: 0 };
     bucket.count++;
     buckets.set(key, bucket);
-    res.set('ratelimit-limit', String(max));
-    res.set('ratelimit-remaining', String(Math.max(0, max - bucket.count)));
-    if (bucket.count > max) {
+    res.set('ratelimit-limit', String(effectiveMax));
+    res.set('ratelimit-remaining', String(Math.max(0, effectiveMax - bucket.count)));
+    if (bucket.count > effectiveMax) {
       res.set('retry-after', String(Math.max(1, Math.ceil((windowMs - (now - bucket.startedAt)) / 1000))));
       return res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many API requests' } });
     }

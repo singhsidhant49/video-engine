@@ -18,6 +18,7 @@ import { AdminAuthService, AdminUserStore } from './adminAuthService.js';
 import { createAdminAuthRouter } from './adminAuthRouter.js';
 import { buildOwnerAlerts } from './alertsService.js';
 import { StudioSettingsStore, THUMBNAIL_PROVIDER_CATALOG } from './studioSettingsStore.js';
+import { pruneRuns } from './runPruner.js';
 
 const { Pool } = pg;
 const app = express();
@@ -247,6 +248,12 @@ const server = app.listen(PORT, () => {
   console.log(`======================================================\n`);
 });
 channelScheduler.start();
+const runPruneRetentionDays = Number(process.env.RUN_RETENTION_DAYS || 7);
+const runPruneTimer = setInterval(() => {
+  void pruneRuns({ olderThanDays: runPruneRetentionDays, keepOutputs: true }).catch(() => {});
+}, 12 * 60 * 60_000);
+runPruneTimer.unref?.();
+setTimeout(() => { void pruneRuns({ olderThanDays: runPruneRetentionDays, keepOutputs: true }).catch(() => {}); }, 60_000).unref?.();
 server.on('error', (error) => {
   console.error(`Video API failed to listen on port ${PORT}:`, error);
   process.exitCode = 1;
@@ -259,6 +266,7 @@ async function shutdown(signal) {
   console.log(`${signal} received; stopping new work and draining active video jobs...`);
   videoJobService.stopAccepting();
   channelScheduler.stop();
+  clearInterval(runPruneTimer);
   const closeServer = new Promise((resolve) => server.close(resolve));
   await videoJobService.shutdown({ timeoutMs: config.server.shutdownTimeoutMs });
   await channelStore.close();
