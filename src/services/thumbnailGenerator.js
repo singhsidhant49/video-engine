@@ -254,8 +254,17 @@ export function generateVideoPackage(plan, timeline, options = {}) {
   const finalHashtags = format === 'shorts' && includeShortsHashtag && !hashtags.some((tag) => /^#shorts$/i.test(tag))
     ? ['#Shorts', ...hashtags].slice(0, 5)
     : hashtags;
-  const bilingualBlock = isHindi && seoPackage?.bilingualSummary
-    ? `\n${seoPackage.bilingualSummary}`
+  const englishSearchTerms = [...new Set([
+    metadata.primaryKeyword,
+    plan.niche,
+    ...String(topic || '').replace(/[^\x20-\x7E]+/g, ' ').trim().split(/\s+/).filter((w) => w.length > 3).slice(0, 4),
+  ].map((v) => String(v || '').replace(/[^\x20-\x7E]+/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean))].slice(0, 4);
+  const bilingualBlock = isHindi
+    ? (seoPackage?.bilingualSummary
+      ? `\n${seoPackage.bilingualSummary}`
+      : (englishSearchTerms.length
+        ? `\n${englishSearchTerms.join(' — ')} explained in Hindi.`
+        : null))
     : null;
   const isSleepListening = meditation || /sleep|bedtime|insomnia|नींद/i.test(`${plan.niche || ''} ${topic}`);
   const ctaLine = seoPackage?.ctaLine !== undefined

@@ -1771,11 +1771,11 @@ export async function generateSeoPackage(plan = {}, { metadata = {}, format = 'l
     .filter(Boolean)
     .join('\n');
 
-  const system = `You are a YouTube editorial & metadata strategist. Tailor titles, descriptions, tags, and tone specifically to the channel niche, audience, language, and format. Never fabricate sources, metrics, or unsupported claims. Return JSON only.`;
+  const system = `You are a YouTube editorial & SEO strategist modeled after top-performing YouTube channels (Veritasium, Johnny Harris, Ali Abdaal, Dhruv Rathee, Think School, top storytelling & horror channels). Craft natural, human-sounding, high-CTR, and maximally searchable YouTube descriptions and tags tailored to the channel niche, audience, language, and format. Never fabricate sources, metrics, or unsupported claims. Return JSON only.`;
   const user = [
     `Video Title: "${title}"`,
     `Format: ${isShorts ? 'YouTube Shorts (vertical <60s)' : 'Landscape YouTube Video'}`,
-    `Language: ${isHindi ? 'Hindi (conversational Devanagari + natural English/Hinglish search context where useful)' : 'English'}`,
+    `Language: ${isHindi ? 'Hindi (conversational Devanagari + English/Hinglish cross-language searchability)' : 'English'}`,
     niche ? `Niche: ${niche}` : '',
     contentType ? `Content Type: ${contentType}` : '',
     targetAudience ? `Target Audience: ${targetAudience}` : '',
@@ -1783,17 +1783,17 @@ export async function generateSeoPackage(plan = {}, { metadata = {}, format = 'l
     `Topic: ${topic}`,
     sceneSummaries ? `Actual Video Script Beats:\n${sceneSummaries}` : '',
     '',
-    'REQUIREMENTS:',
-    `- "seoHook": Write 1-2 compelling, informative, naturally searchable sentences grounded strictly in the actual video content above. Never copy dialogue verbatim, never use robotic labels ("Topic:"), and match the channel tone (${isSleepOrMeditation ? 'calm, gentle, restorative' : 'clear, engaging, trustworthy'}).`,
+    'TOP-CHANNEL DESCRIPTION ANATOMY:',
+    `- "seoHook": Write 1-2 compelling, informative sentences (140-210 chars) for the top of the YouTube description (above the "Show more" fold). Naturally weave in the primary keyword and core intrigue grounded strictly in the video content. Never copy dialogue verbatim and never use robotic labels like "Topic:".`,
     isShorts
-      ? `- "keyTakeaways": [] (keep Shorts descriptions concise and natural).`
-      : `- "keyTakeaways": Array of 0-3 concise takeaways ONLY if genuinely helpful for this format/niche (return [] for pure sleep/meditation or atmospheric storytelling).`,
+      ? `- "keyTakeaways": [] (keep Shorts descriptions crisp and fast to scan).`
+      : `- "keyTakeaways": Array of 0-3 concise, curiosity-driven takeaways from the video (return [] for pure sleep/meditation or suspenseful horror storytelling where bullets would spoil the mood).`,
     isHindi
-      ? `- "bilingualSummary": Optional 1-2 natural English/Hinglish sentences ONLY if it helps searchability for this topic; otherwise "".`
+      ? `- "bilingualSummary": REQUIRED for Hindi videos. Write 1-2 natural, human-sounding English sentences that weave in the exact English and Romanized Hinglish search terms viewers type on YouTube for this niche/topic (for example, on a horror story channel naturally include phrases like "horror stories", "hindi horror story", "scary story", "bhoot ki kahani"; on psychology include "psychology", "human behavior", etc.). Never write a robotic comma-separated keyword list—make it read like a real creator note.`
       : `- "bilingualSummary": ""`,
-    `- "seoTags": Array of 6-14 accurate, relevant YouTube tags (<= 30 chars each) derived from the actual script, entities, and topic${isHindi ? ' (include natural English and Romanized Hindi search variants only where genuinely useful)' : ''}.`,
-    `- "pinnedComment": Optional short, natural viewer question tied to the video (return "" for bedtime/sleep content).`,
-    `- "ctaLine": Optional niche-appropriate CTA matching the channel tone (or "" if minimal).`,
+    `- "seoTags": Array of 8-14 high-intent YouTube search tags (<= 30 chars each) derived from the actual script, entities, and broad+specific viewer queries${isHindi ? ' (ALWAYS mix broad English search terms like "horror stories" / "psychology facts", Romanized Hinglish queries, and Devanagari Hindi terms)' : ''}.`,
+    `- "pinnedComment": Optional short, natural viewer question tied to the video to spark comments (return "" for bedtime/sleep content).`,
+    `- "ctaLine": Optional niche-appropriate CTA matching the channel tone (or "" for minimal/sleep content).`,
     `- "disclaimer": Optional contextual disclaimer if applicable (e.g. educational disclaimer for personal finance/health, commentary note for book summaries; otherwise "").`,
     '',
     'Return JSON: {"seoHook": string, "keyTakeaways": string[], "bilingualSummary": string, "seoTags": string[], "pinnedComment": string, "ctaLine": string, "disclaimer": string}',

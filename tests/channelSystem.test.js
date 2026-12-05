@@ -1577,6 +1577,7 @@ test('representative 10-niche metadata generation produces natural titles, descr
     assert.doesNotMatch(pkg.description, /🔎 Topic:/, `${cfg.id} must not leak robotic Topic label`);
     if (cfg.forcedHindiTitle) {
       assert.ok(!pkg.title.includes(' | '), `${cfg.id} should not force English pipe suffix`);
+      assert.match(pkg.description, /[A-Za-z]{4,}/, `${cfg.id} description should still carry English searchability`);
     }
     if (cfg.id === 'finance' || cfg.id === 'health') {
       assert.match(pkg.description, /Disclaimer:/i);
