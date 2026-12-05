@@ -186,7 +186,7 @@ export function createChannelApiRouter({ store, director, videoService = null, p
       for (let i = 0; i < channels.length; i++) {
         const channel = channels[i];
         for (const idea of ideasLists[i] || []) {
-          if (idea.status === 'rejected') continue;
+          if (!idea.videoId || idea.status === 'rejected') continue;
           const slotIso = idea.publishAt || null;
           if ((fromMs || toMs) && slotIso) {
             const slotMs = Date.parse(slotIso);
@@ -194,6 +194,8 @@ export function createChannelApiRouter({ store, director, videoService = null, p
             if (Number.isFinite(toMs) && slotMs > toMs) continue;
           }
           const video = await getVideo(idea.videoId);
+          const isProduced = Boolean(video?.status === 'completed' || ['ready', 'publishing', 'published', 'publish_failed'].includes(idea.status));
+          if (!isProduced) continue;
           const pkg = video?.result?.package || null;
           items.push({
             ...publicIdea(idea),
@@ -280,6 +282,7 @@ export function createChannelApiRouter({ store, director, videoService = null, p
   router.delete('/channels/:channelId', async (req, res, next) => {
     try {
       if (!await store.deleteChannel(req.ownerId, req.params.channelId)) throw errorWith(404, 'CHANNEL_NOT_FOUND', 'Channel not found');
+      await syncPortfolioAutoStrategies(req.ownerId).catch(() => {});
       res.status(204).end();
     } catch (error) { next(error); }
   });

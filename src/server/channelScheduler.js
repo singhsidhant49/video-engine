@@ -353,6 +353,18 @@ export class ChannelScheduler {
       }
     };
     for (const idea of await this.store.listIdeas(ownerId, channel.id)) {
+      if (idea.status === 'publishing') {
+        const updatedMs = idea.updatedAt ? Date.parse(idea.updatedAt) : 0;
+        if (updatedMs && (at.getTime() - updatedMs) > 45 * 60_000) {
+          await this.store.putIdea(ownerId, {
+            ...idea,
+            status: 'publish_failed',
+            error: 'YouTube upload was interrupted (server restart or timeout); ready to retry.',
+            updatedAt: at.toISOString(),
+          });
+        }
+        continue;
+      }
       if (idea.status === 'ready') {
         await tryAutoPublish(idea);
         continue;

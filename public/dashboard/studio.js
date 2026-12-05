@@ -490,12 +490,25 @@ function renderCalendar() {
   const channelFilter = $('calendarChannelFilter')?.value || '';
   const statusFilter = $('calendarStatusFilter')?.value || '';
   const formatFilter = $('calendarFormatFilter')?.value || '';
+  const scheduleFilter = $('calendarScheduleFilter')?.value || '';
+  const dateFrom = $('calendarDateFrom')?.value || '';
+  const dateTo = $('calendarDateTo')?.value || '';
   const searchQuery = ($('calendarSearchInput')?.value || '').trim().toLowerCase();
-  const filtered = items.filter((item) =>
-    (!channelFilter || item.channelId === channelFilter)
-    && (!statusFilter || item.status === statusFilter)
-    && (!formatFilter || item.format === formatFilter)
-    && (!searchQuery || `${item.youtubeTitle || ''} ${item.title || ''} ${item.primaryKeyword || ''} ${item.channelName || ''}`.toLowerCase().includes(searchQuery)));
+  const filtered = items.filter((item) => {
+    if (channelFilter && item.channelId !== channelFilter) return false;
+    if (statusFilter && item.status !== statusFilter) return false;
+    if (formatFilter && item.format !== formatFilter) return false;
+    if (scheduleFilter === 'scheduled' && !item.publishAt) return false;
+    if (scheduleFilter === 'unscheduled' && item.publishAt) return false;
+    if (dateFrom || dateTo) {
+      const dayKey = localDateKey(item.publishAt || '');
+      if (!dayKey) return false;
+      if (dateFrom && dayKey < dateFrom) return false;
+      if (dateTo && dayKey > dateTo) return false;
+    }
+    if (searchQuery && !`${item.youtubeTitle || ''} ${item.title || ''} ${item.primaryKeyword || ''} ${item.channelName || ''}`.toLowerCase().includes(searchQuery)) return false;
+    return true;
+  });
 
   if ($('calendarSummary')) {
     const counts = { total: filtered.length, scheduled: 0, ready: 0, published: 0, unscheduled: 0, failed: 0 };
@@ -1672,6 +1685,8 @@ function openIdeaEditDialog(channelId, ideaId) {
   }
 
   const lockedPackaging = !['draft', 'approved', 'failed'].includes(idea.status);
+  if ($('ideaEditPackagingFields')) $('ideaEditPackagingFields').hidden = lockedPackaging;
+  if ($('editIdeaStatusField')) $('editIdeaStatusField').hidden = lockedPackaging;
   $('editIdeaTitle').value = idea.title || '';
   $('editIdeaTitle').disabled = lockedPackaging;
   $('editIdeaHook').value = idea.spokenHook || '';
@@ -1702,7 +1717,7 @@ function openIdeaEditDialog(channelId, ideaId) {
     }
     if ($('ideaEditProduceBtn')) $('ideaEditProduceBtn').hidden = !canProduce;
   }
-  $('ideaEditError').textContent = lockedPackaging ? 'Packaging fields are locked after production starts, but you can preview, Post Now, reschedule, or repost.' : '';
+  $('ideaEditError').textContent = '';
   $('ideaEditDialog').showModal();
 }
 
@@ -2077,7 +2092,20 @@ renderScheduleOverview();
 $('calendarChannelFilter').addEventListener('change', renderCalendar);
 $('calendarStatusFilter').addEventListener('change', renderCalendar);
 $('calendarFormatFilter')?.addEventListener('change', renderCalendar);
+$('calendarScheduleFilter')?.addEventListener('change', renderCalendar);
+$('calendarDateFrom')?.addEventListener('change', renderCalendar);
+$('calendarDateTo')?.addEventListener('change', renderCalendar);
 $('calendarSearchInput')?.addEventListener('input', renderCalendar);
+$('calendarClearFilters')?.addEventListener('click', () => {
+  if ($('calendarChannelFilter')) $('calendarChannelFilter').value = '';
+  if ($('calendarStatusFilter')) $('calendarStatusFilter').value = '';
+  if ($('calendarFormatFilter')) $('calendarFormatFilter').value = '';
+  if ($('calendarScheduleFilter')) $('calendarScheduleFilter').value = '';
+  if ($('calendarDateFrom')) $('calendarDateFrom').value = '';
+  if ($('calendarDateTo')) $('calendarDateTo').value = '';
+  if ($('calendarSearchInput')) $('calendarSearchInput').value = '';
+  renderCalendar();
+});
 $('ideaEditPostNowBtn')?.addEventListener('click', () => {
   if (state.editingIdea) void postCalendarItemNow(state.editingIdea.channelId, state.editingIdea.ideaId);
 });

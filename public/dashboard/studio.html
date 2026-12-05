@@ -88,8 +88,8 @@
         <div class="page-intro">
           <div>
             <p class="eyebrow">CONTENT CALENDAR</p>
-            <h2>Scheduled releases across all channels.</h2>
-            <p>Drag videos onto any day to reschedule, click any video to preview its YouTube title, description, thumbnail, and publish destination, or hit Post Now.</p>
+            <h2>Produced videos &amp; YouTube release schedule.</h2>
+            <p>Only finished produced videos appear here. Drag videos onto any day to reschedule, click a video to preview its YouTube title, description &amp; thumbnail, or click Post Now.</p>
           </div>
           <div class="pill-tabs" role="tablist" aria-label="Calendar view">
             <button type="button" data-calendar-view="month" class="active">Month</button>
@@ -99,14 +99,18 @@
         </div>
         <div class="calendar-controls filter-bar">
           <label class="field"><span>Channel</span><select id="calendarChannelFilter"><option value="">All channels</option></select></label>
-          <label class="field"><span>Status</span><select id="calendarStatusFilter"><option value="">All active &amp; scheduled</option><option value="draft">Draft</option><option value="approved">Approved</option><option value="queued">Queued</option><option value="producing">Producing</option><option value="ready">Ready to publish</option><option value="publishing">Publishing</option><option value="published">Published</option><option value="publish_failed">Publish failed</option><option value="failed">Failed</option></select></label>
+          <label class="field"><span>Status</span><select id="calendarStatusFilter"><option value="">All produced videos</option><option value="ready">Ready to post</option><option value="publishing">Publishing</option><option value="published">Published</option><option value="publish_failed">Publish failed</option></select></label>
           <label class="field"><span>Format</span><select id="calendarFormatFilter"><option value="">All formats</option><option value="shorts">Shorts (9:16)</option><option value="landscape">Landscape (16:9)</option></select></label>
-          <label class="field"><span>Search</span><input id="calendarSearchInput" type="search" placeholder="Filter by title or keyword…"></label>
+          <label class="field"><span>Schedule</span><select id="calendarScheduleFilter"><option value="">Scheduled &amp; unscheduled</option><option value="scheduled">Scheduled only</option><option value="unscheduled">Unscheduled only</option></select></label>
+          <label class="field"><span>From date</span><input id="calendarDateFrom" type="date"></label>
+          <label class="field"><span>To date</span><input id="calendarDateTo" type="date"></label>
+          <label class="field"><span>Search</span><input id="calendarSearchInput" type="search" placeholder="Search title or keyword…"></label>
           <div class="calendar-nav-group">
             <button class="button secondary sm" id="calendarPrevMonth" type="button">← Prev</button>
             <strong id="calendarMonthLabel" class="calendar-period-label"></strong>
             <button class="button secondary sm" id="calendarNextMonth" type="button">Next →</button>
             <button class="button secondary sm" id="calendarTodayBtn" type="button">Today</button>
+            <button class="button secondary sm" id="calendarClearFilters" type="button">Reset</button>
             <button class="button secondary sm" id="refreshCalendar" type="button">Refresh</button>
           </div>
         </div>
@@ -565,7 +569,7 @@
 
         <div class="form-grid" style="margin-top:12px">
           <label class="field"><span>Publish date &amp; time (local)</span><input id="editIdeaPublishAt" type="datetime-local"></label>
-          <label class="field"><span>Status</span><select id="editIdeaStatus"><option value="draft">Draft</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></label>
+          <label class="field" id="editIdeaStatusField"><span>Status</span><select id="editIdeaStatus"><option value="draft">Draft</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select></label>
           <div class="field wide">
             <span>Quick reschedule</span>
             <div class="quick-reschedule-row">
@@ -576,9 +580,11 @@
               <button type="button" class="button secondary sm" data-reschedule-preset="clear">Clear slot</button>
             </div>
           </div>
-          <label class="field wide"><span>Idea / Working Title</span><input id="editIdeaTitle" required minlength="5" maxlength="100"></label>
-          <label class="field wide"><span>Spoken hook</span><input id="editIdeaHook" required minlength="5" maxlength="300"></label>
-          <label class="field wide"><span>Thumbnail concept</span><textarea id="editIdeaThumbnail" required rows="2" minlength="5" maxlength="500"></textarea></label>
+          <div id="ideaEditPackagingFields" class="field wide form-grid" style="padding:0;margin:0">
+            <label class="field wide"><span>Idea / Working Title</span><input id="editIdeaTitle" required minlength="5" maxlength="100"></label>
+            <label class="field wide"><span>Spoken hook</span><input id="editIdeaHook" required minlength="5" maxlength="300"></label>
+            <label class="field wide"><span>Thumbnail concept</span><textarea id="editIdeaThumbnail" required rows="2" minlength="5" maxlength="500"></textarea></label>
+          </div>
           <div id="ideaEditYoutubeRow" class="field wide schedule-picker-card" hidden>
             <div class="schedule-picker-head">
               <span>YouTube publishing actions</span>
